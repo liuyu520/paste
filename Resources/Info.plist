@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+    <key>CFBundleDisplayName</key><string>Paste2</string>
+    <key>CFBundleExecutable</key><string>Paste2</string>
+    <key>CFBundleIdentifier</key><string>local.paste2.app</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleName</key><string>Paste2</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.1.0</string>
+    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSUIElement</key><false/>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSLocalNetworkUsageDescription</key><string>发现同一局域网内使用相同同步码的 Paste2，并接收飞鸽发来的文字。</string>
+    <key>NSBonjourServices</key><array><string>_paste2-sync._tcp</string><string>_feige-paste._tcp</string></array>
+    <key>NSAppTransportSecurity</key><dict>
+        <key>NSAllowsArbitraryLoadsInWebContent</key><true/>
+    </dict>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>local.paste2.history-clip</string>
+            <key>UTTypeDescription</key><string>Paste2 历史卡片</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+        </dict>
+    </array>
+    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Paste2 contributors. Includes MIT-licensed open-source components.</string>
+</dict></plist>
