@@ -109,6 +109,23 @@ struct SettingsView: View {
                 }
             }.font(.system(size: 12))
         } header: { Text("使用内容") }
+        Section {
+            Toggle("悬停后自动居中", isOn: $preferences.hoverCenterEnabled)
+            if preferences.hoverCenterEnabled {
+                Picker("等待时间", selection: $preferences.hoverDelayMS) {
+                    ForEach(Preferences.hoverDelays, id: \.self) { delay in
+                        Text(delay == 1000 ? "1 秒" : "\(delay) 毫秒").tag(delay)
+                    }
+                }.pickerStyle(.segmented)
+                Toggle("居中后选框闪烁 2 秒", isOn: $preferences.hoverPulseEnabled)
+                Toggle("继续悬停 0.7 秒显示预览", isOn: $preferences.hoverPreviewEnabled)
+            }
+            Toggle("停在列表两侧时连续滚动", isOn: $preferences.hoverEdgeScrollEnabled)
+        } header: {
+            Text("历史卡片悬停")
+        } footer: {
+            Text("按住 ⌥ 暂停自动居中、预览和边缘滚动。")
+        }
         Section("键盘快捷键") {
             if isSelfTest {
                 // Binding-only recorders render without registering hotkeys or writing real shortcut preferences.

@@ -134,21 +134,10 @@ struct ClipCard: View {
         clip.isHistoryPinned ? "取消置顶" : model.collection == AppModel.historyCollection ? "置顶" : "在历史中置顶"
     }
 
-    var body: some View {
+    private var draggableCard: some View {
         cardSurface
             .contextMenu { contextMenu }
             .modifier(CardTapGesture(model: model, clip: clip))
-            .onContinuousHover { phase in
-                switch phase {
-                case .active:
-                    if !hovered { hovered = true }
-                    model.hoverHistoryCard(clip.id, at: NSEvent.mouseLocation)
-                case .ended:
-                    hovered = false
-                    model.leaveHistoryCard(clip.id)
-                }
-            }
-            .onDisappear { model.leaveHistoryCard(clip.id) }
             .onDrag {
                 model.resetCardHover()
                 model.draggedClipID = clip.id
@@ -165,6 +154,40 @@ struct ClipCard: View {
                         .allowsHitTesting(false)
                 }
             }
+    }
+
+    private var interactiveCard: some View {
+        draggableCard
+            // Sibling controls stay outside the card's click-to-paste and drag gestures.
+            .overlay(alignment: .topTrailing) {
+                if showsActions { quickActions }
+            }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let point):
+                    if !hovered { hovered = true }
+                    if showsActions && point.y < 36 && point.x > Self.width - (clip.canEditContent ? 148 : 120) {
+                        model.leaveHistoryCard(clip.id)
+                    } else {
+                        model.hoverHistoryCard(clip.id, at: NSEvent.mouseLocation)
+                    }
+                case .ended:
+                    hovered = false
+                    model.leaveHistoryCard(clip.id)
+                }
+            }
+            .onDisappear { model.leaveHistoryCard(clip.id) }
+            .background {
+                if model.hoverFeedback.previewID == clip.id {
+                    HoverPreviewAnchor(content: HoverPreviewContent(clip: clip, thumbnail: thumbnail,
+                        match: excerpt.flatMap { $0.field == .source ? nil : highlighted($0) }))
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+
+    var body: some View {
+        interactiveCard
             .task(id: clip.fingerprint) {
                 if clip.kind == .image {
                     let image = await model.thumbnail(for: clip)
@@ -190,6 +213,50 @@ struct ClipCard: View {
             .accessibilityAction(named: "向后移动") { model.moveHistoryClip(clip.id, offset: 1) }
     }
 
+    private var showsActions: Bool {
+        hovered && model.collection == AppModel.historyCollection && model.aroundID == nil
+    }
+
+    private var quickActions: some View {
+        HStack(spacing: 0) {
+            IconButton(symbol: "doc.on.doc", help: "复制") { model.onUse?(clip, false, true) }
+            IconButton(symbol: clip.isHistoryPinned ? "pin.fill" : "pin", help: historyPinTitle) {
+                model.toggleHistoryPin(clip)
+            }
+            IconButton(symbol: clip.isPinned ? "star.fill" : "star", help: clip.isPinned ? "取消收藏" : "收藏并复制") {
+                model.togglePin(clip)
+            }
+            if clip.canEditContent {
+                IconButton(symbol: "pencil", help: "编辑") { model.editContent(clip) }
+            }
+            IconButton(symbol: "trash", help: "删除…") { model.requestDelete(clip) }
+        }
+        .padding(.trailing, 8).frame(height: 36)
+    }
+
+    @ViewBuilder private var hoverBorder: some View {
+        // Even fully transparent swatches need a visible stroke.
+        let swatch = clip.kind == .color ? Palette.hex(clip.text) : nil
+        let color = swatch.map { Color(nsColor: NSColor($0).withAlphaComponent(1)) } ?? tint
+        let outline = RoundedRectangle(cornerRadius: 12)
+        if let dwell = model.hoverFeedback.dwell, dwell.id == clip.id, !reduceMotion {
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+                let progress = context.date.timeIntervalSince(dwell.start) / dwell.duration
+                outline.inset(by: 1).trim(from: 0, to: min(1, max(0, progress)))
+                    .stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            }
+        } else if let highlight = model.hoverFeedback.highlight, highlight.id == clip.id {
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
+                let progress = context.date.timeIntervalSince(highlight.start) / AppModel.hoverHighlightDuration
+                let pulse = reduceMotion ? 1 : pow(sin(.pi * 3 * progress), 2)
+                outline.strokeBorder(color, lineWidth: 3)
+                    .shadow(color: swatch == nil ? .clear : .primary.opacity(0.35), radius: 1)
+                    .shadow(color: color.opacity(0.65), radius: 5)
+                    .opacity(pulse)
+            }
+        }
+    }
+
     private var cardSurface: some View {
         cardContent
             .frame(width: Self.width, height: height)
@@ -203,20 +270,7 @@ struct ClipCard: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(borderColor, lineWidth: selected ? 2 : 1))
-            .overlay {
-                if let highlight = model.hoverHighlight, highlight.id == clip.id {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
-                        let progress = context.date.timeIntervalSince(highlight.start) / AppModel.hoverHighlightDuration
-                        let pulse = reduceMotion ? 1 : pow(sin(.pi * 3 * progress), 2)
-                        RoundedRectangle(cornerRadius: 12)
-                            .strokeBorder(Palette.accent, lineWidth: 3)
-                            .shadow(color: Palette.accent.opacity(0.65), radius: 5)
-                            .opacity(pulse)
-                    }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                }
-            }
+            .overlay { hoverBorder.allowsHitTesting(false).accessibilityHidden(true) }
             .shadow(color: .black.opacity(selected ? 0.10 : 0.035), radius: selected ? 8 : 3, y: 3)
             .contentShape(RoundedRectangle(cornerRadius: 12))
     }
@@ -235,11 +289,13 @@ struct ClipCard: View {
                     }.buttonStyle(.plain).accessibilityLabel(position == nil ? "选入合并复制" : "从合并复制中移除")
                     .help("按点击顺序合并复制")
                 }
-                if clip.isHistoryPinned {
-                    Label("置顶", systemImage: "pin.fill").font(.system(size: 10)).help("已在历史中置顶")
+                if !showsActions {
+                    if clip.isHistoryPinned {
+                        Label("置顶", systemImage: "pin.fill").font(.system(size: 10)).help("已在历史中置顶")
+                    }
+                    if clip.isPinned { Image(systemName: "star.fill").font(.system(size: 10)).help("已收藏") }
+                    if index < 9 { Text("⌘\(index + 1)").font(.system(size: 10, weight: .medium, design: .rounded)).opacity(0.6) }
                 }
-                if clip.isPinned { Image(systemName: "star.fill").font(.system(size: 10)).help("已收藏") }
-                if index < 9 { Text("⌘\(index + 1)").font(.system(size: 10, weight: .medium, design: .rounded)).opacity(0.6) }
             }
             .foregroundStyle(tint).padding(.horizontal, 15).frame(height: 36)
             .background(tint.opacity(0.09))

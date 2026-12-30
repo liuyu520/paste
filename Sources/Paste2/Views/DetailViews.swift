@@ -1,6 +1,149 @@
 import SwiftUI
 import Paste2Core
 
+/// A read-only peek uses the card's cached thumbnail and search match. It never
+/// opens the original file, fetches a URL or becomes the destination of a paste.
+struct HoverPreviewContent: View {
+    let clip: Clip
+    let thumbnail: NSImage?
+    let match: Text?
+    var width: CGFloat = 440
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label(clip.kind == .image ? clip.title : clip.kind.label, systemImage: clip.kind.symbol)
+                    .foregroundStyle(Palette.tint(clip.kind))
+                Spacer()
+                Text(clip.sourceName).foregroundStyle(.secondary)
+            }.font(.system(size: 12, weight: .medium)).lineLimit(1)
+            Divider()
+            contents.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity,
+                           alignment: .topLeading).clipped()
+        }
+        .padding(16).frame(width: width)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.12)))
+    }
+
+    @ViewBuilder private var contents: some View {
+        if clip.kind == .image, let thumbnail {
+            VStack(spacing: 8) {
+                PreviewImage(image: thumbnail)
+                if let match { match.lineLimit(2).font(.callout) }
+            }
+        } else if clip.kind == .color, let color = Palette.hex(clip.text) {
+            VStack(alignment: .leading, spacing: 10) {
+                RoundedRectangle(cornerRadius: 8).fill(color)
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.1)))
+                HStack {
+                    Text(clip.text.uppercased()).bold()
+                    Spacer()
+                    if let rgb = NSColor(color).usingColorSpace(.sRGB) {
+                        let components = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent]
+                        Text("RGB " + components.map { String(Int(($0 * 255).rounded())) }.joined(separator: ", "))
+                            .foregroundStyle(.secondary)
+                    }
+                }.font(.system(size: 14, design: .monospaced))
+            }
+        } else if let match {
+            match.font(.system(size: 14, design: clip.kind == .code ? .monospaced : .default)).lineSpacing(4)
+        } else {
+            let text = String((clip.text.isEmpty ? clip.title : clip.text).prefix(1600))
+            if clip.kind == .text {
+                let document = MarkdownCardBodyView(text: text, fontSize: 14, accentColor: Palette.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+                ViewThatFits(in: .vertical) {
+                    document
+                    // Preserve the heading of an oversized document and hint at the rest.
+                    document.frame(minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+                        .mask {
+                            VStack(spacing: 0) {
+                                Color.black
+                                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                                    .frame(height: 24)
+                            }
+                        }
+                }
+            } else {
+                Text(verbatim: text).font(.system(size: 14, design: clip.kind == .code ? .monospaced : .default))
+                    .lineSpacing(4)
+            }
+        }
+    }
+}
+
+private struct PreviewImage: View {
+    let image: NSImage
+    var body: some View {
+        Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Attach to the actual card, including when its position is clamped at a shelf edge.
+struct HoverPreviewAnchor: NSViewRepresentable {
+    let content: HoverPreviewContent
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ view: Anchor, context: Context) {
+        view.content = content
+        view.needsLayout = true
+    }
+    static func dismantleNSView(_ view: Anchor, coordinator: ()) { view.dismiss() }
+
+    final class Anchor: NSView {
+        var content: HoverPreviewContent?
+        private var panel: NSPanel?
+
+        override func layout() {
+            super.layout()
+            guard var content, let parent = window, parent.isVisible, parent.attachedSheet == nil,
+                  let screen = parent.screen, bounds.width > 0 else { dismiss(); return }
+            let available = screen.visibleFrame.insetBy(dx: 8, dy: 8)
+            let y = parent.frame.maxY + 8
+            let maxHeight = min(280, available.maxY - y)
+            guard maxHeight >= 120 else { dismiss(); return }
+            content.width = min(content.width, available.width)
+            let host: NSHostingView<HoverPreviewContent>
+            if let existing = panel?.contentView as? NSHostingView<HoverPreviewContent> {
+                host = existing
+                host.rootView = content
+            } else {
+                host = NSHostingView(rootView: content)
+                host.sizingOptions = [.intrinsicContentSize]
+            }
+            let media = content.clip.kind == .image || content.clip.kind == .color
+            let height = media ? maxHeight : min(maxHeight, max(110, ceil(host.intrinsicContentSize.height)))
+            let midX = parent.convertToScreen(convert(bounds, to: nil)).midX
+            let x = min(max(midX - content.width / 2, available.minX), available.maxX - content.width)
+            let frame = NSRect(x: x, y: y, width: content.width, height: height)
+            if let panel {
+                panel.setFrame(frame, display: true)
+                return
+            }
+            let peek = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                               backing: .buffered, defer: false)
+            peek.isOpaque = false
+            peek.backgroundColor = .clear
+            peek.hasShadow = true
+            peek.ignoresMouseEvents = true
+            peek.alphaValue = parent.alphaValue
+            peek.appearance = parent.effectiveAppearance
+            peek.level = parent.level
+            peek.contentView = host
+            parent.addChildWindow(peek, ordered: .above)
+            panel = peek
+        }
+
+        func dismiss() {
+            guard let panel else { return }
+            panel.parent?.removeChildWindow(panel)
+            panel.orderOut(nil)
+            self.panel = nil
+        }
+    }
+}
+
 struct PreviewView: View {
     @ObservedObject var model: AppModel
     let clip: Clip
@@ -41,7 +184,7 @@ struct PreviewView: View {
             }
             Group {
                 if loading { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-                else if let image { Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity) }
+                else if let image { PreviewImage(image: image) }
                 else {
                     TextContentPreview(text: text.isEmpty ? clip.title : text, kind: clip.kind, rendered: $rendersMarkdown)
                 }

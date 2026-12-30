@@ -11,6 +11,10 @@ enum ShelfCardLayout {
         padding + CGFloat(index) * (ClipCard.width + spacing) + ClipCard.width / 2
     }
 
+    static func travelTime(_ distance: CGFloat) -> TimeInterval {
+        min(0.26, 0.12 + Double(abs(distance)) / 6_000)
+    }
+
     @MainActor
     @discardableResult
     static func reveal(_ index: Int, in scroll: NSScrollView, restoring offset: CGFloat? = nil, animated: Bool = false) -> Bool {
@@ -21,9 +25,13 @@ enum ShelfCardLayout {
         let center = leading + centerX(at: index)
         let target = offset ?? (index == 0 ? leading : center - viewport.width / 2)
         let x = min(max(leading, target), max(leading, document.bounds.maxX - viewport.width))
-        guard abs(x - viewport.minX) >= 1 else { return false }
+        let distance = abs(x - viewport.minX)
+        // A near-center hover should give feedback without nudging the shelf.
+        guard distance >= (animated ? 12 : 1) else { return false }
         let origin = NSPoint(x: x, y: viewport.minY)
         if animated {
+            NSAnimationContext.current.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                ? 0 : travelTime(distance)
             scroll.contentView.animator().setBoundsOrigin(origin)
         } else {
             scroll.contentView.scroll(to: origin)
@@ -58,7 +66,6 @@ private struct ShelfScrollPosition: NSViewRepresentable {
             guard self.selection != selection || self.request != request else { return }
             let restore = model?.restoredScroll
             pendingX = self.request != request && restore?.request == request ? restore?.x : nil
-            if model?.cardScrollView === enclosingScrollView { model?.resetCardHover() }
             self.selection = selection
             self.request = request
             pendingIndex = index
@@ -87,6 +94,7 @@ private struct ShelfScrollPosition: NSViewRepresentable {
                 model?.cardScrollView = scroll
             }
             guard let index = pendingIndex else { return }
+            if model?.cardScrollView === scroll { model?.resetCardHover() }
             pendingIndex = nil
             ShelfCardLayout.reveal(index, in: scroll, restoring: pendingX)
             pendingX = nil
@@ -172,6 +180,11 @@ struct ShelfView: View {
                     if let action = model.toastAction {
                         Button(action.title) { model.performToastAction(action) }.buttonStyle(.link)
                     }
+                } else if model.canReturnFromHover {
+                    Button(action: model.returnFromHover) {
+                        Label("返回刚才位置", systemImage: "arrow.uturn.backward")
+                    }.buttonStyle(.plain).font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Palette.accent).accessibilityIdentifier("return-from-hover")
                 } else {
                     Text(model.canReorderHistory ? "拖到卡片左 / 右侧调整顺序 · 置顶项优先" : "复制过的，随时找回。")
                         .font(.system(size: 11)).foregroundStyle(.tertiary)
@@ -360,6 +373,14 @@ struct ShelfView: View {
                     .background(ShelfScrollPosition(model: model, selection: model.selected,
                         selectedIndex: model.visibleClips.firstIndex { $0.id == model.selectedID },
                         request: model.scrollToSelectionToken).frame(width: 0, height: 0))
+            }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let point):
+                    model.hoverCardEdge(at: point, in: geometry.size)
+                case .ended:
+                    model.stopEdgeScroll()
+                }
             }
         }
     }

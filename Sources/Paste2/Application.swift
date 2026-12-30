@@ -369,7 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func hideShelf() {
         // A click still waiting to paste must not fire into a panel the user has just dismissed.
         model.cancelPendingUse()
-        model.resetCardHover()
+        model.resetCardHover(clearTrail: true)
         panel.orderOut(nil)
     }
 
@@ -668,17 +668,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func installEventMonitors() {
-        shelfEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
+        shelfEventMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .scrollWheel]
+        ) { [weak self] event in
             guard let self else { return event }
-            if event.window === self.panel { self.model.resetCardHover() }
-            guard event.type == .keyDown, NSApp.keyWindow === self.panel, self.model.preview == nil,
-                  self.model.editor == nil, self.model.textRecognitionClip == nil else { return event }
-            return self.handleKey(event) ? nil : event
+            if event.type == .keyDown, NSApp.keyWindow === self.panel, self.model.preview == nil,
+               self.model.editor == nil, self.model.textRecognitionClip == nil {
+                // Let arrow keys consume the hover anchor before cancelling pointer work.
+                let handled = self.handleKey(event)
+                self.model.resetCardHover(clearTrail: true)
+                return handled ? nil : event
+            }
+            return self.filterShelfPointerEvent(event)
         }
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             guard let self, self.panel.isVisible, self.panel.attachedSheet == nil else { return }
             if !self.panel.frame.contains(NSEvent.mouseLocation) { self.hideShelf() }
         }
+    }
+
+    func filterShelfPointerEvent(_ event: NSEvent) -> NSEvent? {
+        guard event.window === panel else { return event }
+        if event.type == .flagsChanged, !event.modifierFlags.contains(.option) { return event }
+        let click = event.type == .leftMouseDown || event.type == .rightMouseDown
+        let scroll = model.cardScrollView
+        let hitsCards = scroll.map { $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) } ?? false
+        let stopOnly = click && hitsCards && model.isMovingCards
+        model.resetCardHover(clearTrail: event.type == .scrollWheel || (click && hitsCards))
+        // A click on moving content stops the scroll. Do not deliver it to a passing card.
+        return stopOnly ? nil : event
     }
 
     func handleKey(_ event: NSEvent) -> Bool {

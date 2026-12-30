@@ -64,6 +64,13 @@ enum SelfTest {
             settings.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(400))
             try render(settings, to: directory.appendingPathComponent("settings.png"))
+            if let form = cardsScrollView(in: settings), let document = form.documentView {
+                let y = max(0, document.bounds.height - form.contentSize.height) * 0.7
+                form.contentView.scroll(to: NSPoint(x: 0, y: y))
+                form.reflectScrolledClipView(form.contentView)
+                try await Task.sleep(for: .milliseconds(200))
+                try render(settings, to: directory.appendingPathComponent("settings-hover.png"))
+            }
             let syncSettings = NSHostingView(rootView: SettingsView(model: delegate.model, preferences: delegate.model.preferences, initialTab: 2, isSelfTest: true))
             settingsWindow.contentView = syncSettings
             syncSettings.layoutSubtreeIfNeeded()
@@ -73,11 +80,11 @@ enum SelfTest {
             try await verifyShelfReopening(delegate: delegate, directory: directory)
             try await verifySearchActions(delegate: delegate, directory: directory)
             try await verifyHoverAndSingleClick(delegate: delegate)
-            try await verifyShelfGestures(delegate: delegate)
+            try await verifyShelfGestures(delegate: delegate, directory: directory)
             var hoverTracking = "not run; set PASTE2_HOVER_TRACKING=1 to drive it with the window server and the real cursor"
             if ProcessInfo.processInfo.environment["PASTE2_HOVER_TRACKING"] != nil {
                 try await verifyHoverTracking(delegate: delegate, directory: directory)
-                hoverTracking = "the window server's own enter events under a resting cursor switched from favorites to history and returned the selection to the first card, then centered a history card once without changing selection"
+                hoverTracking = "the window server's own enter events under a resting cursor switched from favorites to history and returned the selection to the first card, then centered a history card once without changing selection. In-process clicks returned to the previous offset, copied a pinned card without pasting and opened its delete confirmation"
             }
             delegate.model.collection = "favorites"
             await delegate.model.reload()
@@ -95,6 +102,7 @@ enum SelfTest {
                                           "tabHover": "100 ms activation for history/temporary, rejection of images/board/favorites, early exit, current group, and return-to-start activation/cancellation passed at the model level; the held-button drag guard and the resting-cursor-at-presentation guard were not exercised: no button can be held and no window may take focus here; SwiftUI hover wiring is not driven",
                                           "tabHoverTracking": hoverTracking,
                                           "singleClickUse": "pinned/favorite classification, short wait, double click once, dismissal, replacing a pending card, in-process clicks on pinned/ordinary cards and the images tab in a borderless window hosting the shelf views passed; no system input",
+                                          "hoverBrowsing": "progress, fast motion, near-center feedback, return stack, arrow handoff, edge scrolling, nonactivating preview, interruption and isolated preferences passed",
                                           "historyCardHover": "500 ms dwell, early exit, changing targets, stationary pointer, monotonic centering, two-second highlight, replacement, manual scroll, Home interruption and unchanged selection passed in the native shelf; simulated hover positions",
                                           "scrollToStart": "toolbar click, selection, repeated return after manual scrolling, Home and command-left passed",
                                           "historyPinActions": "multiple pins, expansion through refresh, collapse on reopen from history and images, selection, shortcuts, new capture and unpin passed",
@@ -216,7 +224,7 @@ enum SelfTest {
     /// wired with SwiftUI `onHover`, which only the window server's tracking events reach: its logic
     /// is checked at the model level above, and its wiring by the opt-in `verifyHoverTracking`.
     /// Nothing is posted to other applications.
-    private static func verifyShelfGestures(delegate: AppDelegate) async throws {
+    private static func verifyShelfGestures(delegate: AppDelegate, directory: URL) async throws {
         let model = delegate.model
         model.collection = AppModel.historyCollection
         model.query = ""
@@ -233,6 +241,9 @@ enum SelfTest {
         // panel would take the user's keystrokes. A borderless window can neither become key nor be
         // seen (1 % alpha) or hit by a real click (ignoresMouseEvents), yet drives the same views.
         let window = shelfWindow(model: model, width: 1300)
+        if let frame = NSScreen.main?.visibleFrame {
+            window.setFrameOrigin(NSPoint(x: frame.minX + 12, y: frame.minY + 12))
+        }
         // SwiftUI exposes the scroll areas only while an assistive client is active; their frames
         // locate the tab row and the card area.
         let enhancedAttribute = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
@@ -251,6 +262,30 @@ enum SelfTest {
         // The tree exposes the scroll areas but not their content or the SwiftUI buttons, so the
         // targets come from the areas' frames: fixed-width cards follow the shelf padding, and the
         // toolbar buttons keep fixed spacing after the measured tab scroll area.
+        // The first card is already at the leading limit. It should still support peeking.
+        let cursor = NSEvent.mouseLocation
+        let key = NSApp.keyWindow
+        model.resetCardHover(at: cursor)
+        model.hoverHistoryCard(pinned.id, at: NSPoint(x: cursor.x + 20, y: cursor.y))
+        try await Task.sleep(for: .milliseconds(900))
+        guard model.hoverFeedback.highlight?.id == pinned.id, model.hoverFeedback.previewID == nil, !model.canReturnFromHover else {
+            throw Failure("stationary card preview started early or added a return step")
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        guard let peek = window.childWindows?.first, peek.ignoresMouseEvents, !peek.isKeyWindow,
+              NSApp.keyWindow === key, peek.frame.minY >= window.frame.maxY,
+              let contents = peek.contentView, model.hoverFeedback.previewID == pinned.id, used.isEmpty else {
+            throw Failure("nonactivating hover preview was not attached above the shelf (id=\(model.hoverFeedback.previewID ?? "nil"), children=\(window.childWindows?.count ?? 0))")
+        }
+        print("Hover preview: \(peek.frame), clips: \(model.visibleClips.count)")
+        try render(contents, to: directory.appendingPathComponent("shelf-hover-preview.png"))
+        model.leaveHistoryCard(pinned.id)
+        try await Task.sleep(for: .milliseconds(100))
+        guard !peek.isVisible, peek.parent == nil, model.hoverFeedback.previewID == nil else {
+            throw Failure("leaving a previewed card left an orphaned window")
+        }
+        model.resetCardHover()
+
         let (tabs, cards) = try scrollAreas(in: window)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -415,8 +450,40 @@ enum SelfTest {
         try await Task.sleep(for: .milliseconds(1100))
         moveOffScreen()
         guard abs(scroll.contentView.bounds.midX - center) < 1, model.selectedID == first.id,
-              model.hoverHighlight?.id == model.visibleClips[3].id else {
+              model.hoverFeedback.highlight?.id == model.visibleClips[3].id else {
             throw Failure("tracked hover did not settle on the fourth card: \(scroll.contentView.bounds), cursor moved: \(cursor != NSEvent.mouseLocation), bound scroll: \(model.cardScrollView === scroll)")
+        }
+
+        // Click the real back button, then exercise sibling actions on a single-click-to-use card.
+        click(NSPoint(x: cards.maxX - 68, y: shelfTodayCenter(in: cards).y), in: window, count: 1)
+        try await Task.sleep(for: .milliseconds(120))
+        guard abs(scroll.contentView.bounds.minX) < 1, !model.canReturnFromHover, first.isHistoryPinned else {
+            throw Failure("return button failed to restore the first pinned card")
+        }
+        let onUse = model.onUse
+        let onConfirm = model.onConfirm
+        defer {
+            model.onUse = onUse
+            model.onConfirm = onConfirm
+            model.cancelSingleClickUse()
+            model.resetCardHover(clearTrail: true)
+        }
+        var copies: [String] = []
+        var confirmed: AppModel.Confirmation?
+        model.onUse = { clip, _, onlyCopy in copies.append(onlyCopy ? clip.id : "paste") }
+        model.onConfirm = { request, finish in confirmed = request; finish(false) }
+        let firstX = cards.minX + ShelfCardLayout.centerX(at: 0)
+        let headerY = cards.maxY - 12 - 18
+        let copy = NSPoint(x: firstX - 19, y: headerY)
+        place(copy, under: NSEvent.mouseLocation)
+        try await Task.sleep(for: .milliseconds(180))
+        try render(content, to: directory.appendingPathComponent("shelf-hover-actions.png"))
+        click(copy, in: window, count: 1)
+        click(NSPoint(x: firstX + 93, y: headerY), in: window, count: 1)
+        moveOffScreen()
+        try await Task.sleep(for: AppModel.singleClickDelay + .milliseconds(150))
+        guard copies == [first.id], confirmed == .deleteClip(first), model.selectedID == first.id else {
+            throw Failure("pinned quick actions clicked through or missed: \(copies), confirmation=\(confirmed != nil)")
         }
     }
 
@@ -1068,12 +1135,15 @@ enum SelfTest {
         model.hoverHistoryCard(cards[3].id, at: moved)
         model.leaveHistoryCard(cards[2].id) // an old exit must not cancel the new target
         try await Task.sleep(for: .milliseconds(350))
-        guard abs(viewport.bounds.minX) < 1 else { throw Failure("history hover fired before 500 ms") }
+        guard abs(viewport.bounds.minX) < 1, model.hoverFeedback.dwell?.id == cards[3].id else {
+            throw Failure("history hover lost progress or fired before 500 ms")
+        }
+        try render(content, to: directory.appendingPathComponent("shelf-hover-progress.png"))
         model.hoverHistoryCard(cards[3].id, at: moved) // movement inside the same card keeps the deadline
         var previousX = viewport.bounds.minX
         for _ in 0..<25 {
             try await Task.sleep(for: .milliseconds(20))
-            if viewport.bounds.midX < center - 1, model.hoverHighlight != nil {
+            if viewport.bounds.midX < center - 1, model.hoverFeedback.highlight != nil {
                 throw Failure("hover highlight started before the card settled")
             }
             guard viewport.bounds.minX >= previousX, viewport.bounds.midX <= center + 1 else {
@@ -1084,7 +1154,7 @@ enum SelfTest {
         guard abs(viewport.bounds.midX - center) < 1, model.selectedID == selected else {
             throw Failure("history hover did not center the fourth card without selecting it: \(viewport.bounds), expected center \(center)")
         }
-        guard let highlight = model.hoverHighlight, highlight.id == cards[3].id else {
+        guard let highlight = model.hoverFeedback.highlight, highlight.id == cards[3].id else {
             throw Failure("the centered card did not receive the highlight")
         }
         func waitForHighlightTime(_ seconds: TimeInterval) async throws {
@@ -1096,33 +1166,50 @@ enum SelfTest {
         try await waitForHighlightTime(0.67)
         try render(content, to: directory.appendingPathComponent("shelf-hover-dim.png"))
         try await waitForHighlightTime(1)
-        guard abs(viewport.bounds.midX - center) < 1 else { throw Failure("stationary cursor caused a second scroll") }
+        guard abs(viewport.bounds.midX - center) < 1, model.hoverFeedback.previewID == nil else {
+            throw Failure("stationary cursor caused another scroll or an unrelated preview")
+        }
         // Following the moving card with the pointer must not restart or cut short the pulse.
         model.hoverHistoryCard(cards[3].id, at: moved)
         try await waitForHighlightTime(1.67)
         try render(content, to: directory.appendingPathComponent("shelf-hover-last-pulse.png"))
         try await waitForHighlightTime(1.85)
-        guard model.hoverHighlight?.id == cards[3].id, model.hoverHighlight?.start == highlight.start else {
+        guard model.hoverFeedback.highlight?.id == cards[3].id, model.hoverFeedback.highlight?.start == highlight.start,
+              model.hoverFeedback.previewID == cards[3].id else {
             throw Failure("following the card changed or cut short its highlight")
         }
         try await waitForHighlightTime(2.15)
-        guard model.hoverHighlight == nil, model.selectedID == selected else {
+        guard model.hoverFeedback.highlight == nil, model.selectedID == selected else {
             throw Failure("hover highlight did not restore the original selection and border")
         }
         try render(content, to: directory.appendingPathComponent("shelf-hover-restored.png"))
+        let option = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: .option, timestamp: 0,
+                                      windowNumber: delegate.panel.windowNumber, context: nil,
+                                      characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 58)!
+        guard delegate.filterShelfPointerEvent(option) != nil, model.hoverFeedback.previewID == nil else {
+            throw Failure("Option did not close the hover preview")
+        }
 
         // Replace an active highlight. Its original expiry must not clear the next card.
         model.hoverHistoryCard(cards[2].id, at: moved)
         try await Task.sleep(for: .milliseconds(900))
-        guard model.hoverHighlight?.id == cards[2].id else { throw Failure("second hover was not highlighted") }
+        guard model.hoverFeedback.highlight?.id == cards[2].id else { throw Failure("second hover was not highlighted") }
         model.hoverHistoryCard(cards[3].id, at: moved)
         try await Task.sleep(for: .seconds(2))
-        guard model.hoverHighlight?.id == cards[3].id, model.selectedID == selected else {
+        guard model.hoverFeedback.highlight?.id == cards[3].id, model.selectedID == selected else {
             throw Failure("new hover did not outlive the previous highlight")
         }
-        model.resetCardHover()
-        try await Task.sleep(for: .milliseconds(50))
-        guard model.hoverHighlight == nil else { throw Failure("interrupted highlight remained visible") }
+        for index in [2, 3, 0] {
+            guard model.canReturnFromHover else { throw Failure("missing hover return step") }
+            model.returnFromHover()
+            try await Task.sleep(for: .milliseconds(50))
+            let x = max(0, ShelfCardLayout.centerX(at: index) - viewport.bounds.width / 2)
+            guard abs(viewport.bounds.minX - x) < 1, model.selectedID == selected,
+                  model.hoverFeedback.highlight == nil, model.hoverFeedback.previewID == nil else {
+                throw Failure("return to card \(index) moved selection or left stale feedback: \(viewport.bounds)")
+            }
+        }
+        guard !model.canReturnFromHover else { throw Failure("hover return added extra steps") }
 
         model.hoverHistoryCard(cards[1].id, at: moved)
         viewport.scroll(to: NSPoint(x: 150, y: 0))
@@ -1136,8 +1223,102 @@ enum SelfTest {
         print("History hover: interrupted at x=\(viewport.bounds.minX), target x=\(center - viewport.bounds.width / 2)")
         model.scrollToStart()
         try await Task.sleep(for: .milliseconds(300))
-        guard abs(viewport.bounds.minX) < 1, model.hoverHighlight == nil else {
+        guard abs(viewport.bounds.minX) < 1, model.hoverFeedback.highlight == nil else {
             throw Failure("hover animation or highlight overrode Home: \(viewport.bounds)")
+        }
+
+        try await verifyHoverOptions(delegate: delegate, scroll: scroll, directory: directory)
+    }
+
+    private static func verifyHoverOptions(delegate: AppDelegate, scroll: NSScrollView, directory: URL) async throws {
+        let model = delegate.model
+        let cards = model.visibleClips
+        let viewport = scroll.contentView
+        let cursor = NSEvent.mouseLocation
+        let moved = NSPoint(x: cursor.x + 20, y: cursor.y)
+        let suite = "local.paste2.hover.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let memory = SyncCodeStorage.memory()
+        let saved = Preferences(defaults: defaults, syncCodeStorage: memory)
+        saved.hoverCenterEnabled = false
+        saved.hoverDelayMS = 800
+        saved.hoverPulseEnabled = false
+        saved.hoverPreviewEnabled = false
+        saved.hoverEdgeScrollEnabled = true
+        let restored = Preferences(defaults: defaults, syncCodeStorage: memory)
+        guard !restored.hoverCenterEnabled, restored.hoverDelayMS == 800, !restored.hoverPulseEnabled,
+              !restored.hoverPreviewEnabled, restored.hoverEdgeScrollEnabled else { throw Failure("hover options did not persist") }
+        let prefs = model.preferences
+        let use = model.onUse
+        defer {
+            model.onUse = use
+            prefs.hoverCenterEnabled = true
+            prefs.hoverDelayMS = 500
+            prefs.hoverPulseEnabled = true
+            prefs.hoverPreviewEnabled = true
+            prefs.hoverEdgeScrollEnabled = false
+            model.scrollToStart()
+        }
+        prefs.hoverDelayMS = 300
+        model.hoverHistoryCard(cards[3].id, at: moved)
+        model.hoverHistoryCard(cards[3].id, at: NSPoint(x: moved.x + 100, y: moved.y))
+        guard model.hoverFeedback.dwell == nil else { throw Failure("fast pass left an active progress ring") }
+        try await Task.sleep(for: .milliseconds(120))
+        guard model.hoverFeedback.dwell?.duration == 0.3 else { throw Failure("settling after a fast pass did not rearm") }
+        prefs.hoverCenterEnabled = false
+        model.hoverHistoryCard(cards[3].id, at: moved)
+        try await Task.sleep(for: .milliseconds(400))
+        guard abs(viewport.bounds.minX) < 1, model.hoverFeedback.dwell == nil else { throw Failure("disabled hover still moved") }
+        prefs.hoverCenterEnabled = true
+        let target = ShelfCardLayout.centerX(at: 3) - viewport.bounds.width / 2
+        ShelfCardLayout.reveal(0, in: scroll, restoring: target - 8)
+        model.hoverHistoryCard(cards[3].id, at: moved)
+        try await Task.sleep(for: .milliseconds(600))
+        guard abs(viewport.bounds.minX - target + 8) < 1, model.hoverFeedback.highlight?.id == cards[3].id,
+              !model.canReturnFromHover else { throw Failure("near-center hover nudged the card") }
+        var used: String?
+        model.onUse = { clip, _, _ in used = clip.id }
+        model.useSelected()
+        let right = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                     windowNumber: delegate.panel.windowNumber, context: nil,
+                                     characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 124)!
+        guard delegate.handleKey(right), used == cards[0].id, model.selectedID == cards[4].id else { throw Failure("Return or arrow handoff used wrong card") }
+        model.scrollToStart()
+        try await Task.sleep(for: .milliseconds(200))
+        prefs.hoverPulseEnabled = false
+        prefs.hoverPreviewEnabled = false
+        model.hoverHistoryCard(cards[3].id, at: moved)
+        try await Task.sleep(for: .milliseconds(1300))
+        guard model.hoverFeedback.highlight == nil, model.hoverFeedback.previewID == nil, abs(viewport.bounds.minX - target) < 1 else {
+            throw Failure("switches for preview and pulse interfered with centering")
+        }
+        prefs.hoverEdgeScrollEnabled = true
+        model.resetCardHover(at: moved)
+        let size = viewport.bounds.size
+        model.hoverCardEdge(at: NSPoint(x: 4, y: 30), in: size)
+        try await Task.sleep(for: .milliseconds(450))
+        guard viewport.bounds.minX == target else { throw Failure("edge scroll moved the action row") }
+        model.hoverCardEdge(at: NSPoint(x: 4, y: 80), in: size)
+        try await Task.sleep(for: .milliseconds(600))
+        guard model.isMovingCards, viewport.bounds.minX < target - 25 else { throw Failure("edge scrolling did not advance") }
+        let click = NSEvent.mouseEvent(with: .leftMouseDown, location: scroll.convert(NSPoint(x: 50, y: 60), to: nil),
+                                      modifierFlags: [], timestamp: 0, windowNumber: delegate.panel.windowNumber,
+                                      context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        guard delegate.filterShelfPointerEvent(click) == nil, !model.isMovingCards,
+              delegate.filterShelfPointerEvent(click) != nil else { throw Failure("moving-card click guard failed") }
+        let stopped = viewport.bounds.minX
+        try await Task.sleep(for: .milliseconds(150))
+        guard viewport.bounds.minX == stopped, model.selectedID == cards[0].id else { throw Failure("edge scroll did not stop") }
+
+        var markdown = cards[0]
+        markdown.kind = .text
+        markdown.text = "# 开发笔记\n\n- **悬停**查看摘要\n- 按住 `Option` 暂停\n\n" + String(repeating: "此处是长文本。", count: 100)
+        for (name, card) in cards.map({ ($0.kind.rawValue, $0) }) + [("markdown", markdown)] {
+            let thumbnail = card.kind == .image ? await model.thumbnail(for: card) : nil
+            let host = NSHostingView(rootView: HoverPreviewContent(clip: card, thumbnail: thumbnail, match: nil))
+            host.frame = NSRect(x: 0, y: 0, width: 440, height: 280)
+            try render(host, to: directory.appendingPathComponent("hover-preview-\(name).png"))
         }
     }
 

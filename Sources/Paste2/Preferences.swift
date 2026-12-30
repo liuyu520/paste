@@ -11,7 +11,7 @@ final class Preferences: ObservableObject {
     }
     private let defaults: UserDefaults
     private let syncCodeStorage: SyncCodeStorage
-    enum Change { case retention, exclusions, lanSync, cloudSync, battery, feige }
+    enum Change { case retention, exclusions, lanSync, cloudSync, battery, feige, hover }
     let changes = PassthroughSubject<Change, Never>()
     @Published var maxItems: Int { didSet { defaults.set(maxItems, forKey: "maxItems"); if oldValue != maxItems { changes.send(.retention) } } }
     @Published var maxDays: Int { didSet { defaults.set(maxDays, forKey: "maxDays"); if oldValue != maxDays { changes.send(.retention) } } }
@@ -19,6 +19,19 @@ final class Preferences: ObservableObject {
     @Published var alwaysPastePlainText: Bool { didSet { defaults.set(alwaysPastePlainText, forKey: "alwaysPastePlainText") } }
     @Published var automaticallyRecognizeImages: Bool { didSet { defaults.set(automaticallyRecognizeImages, forKey: "automaticallyRecognizeImages") } }
     @Published var soundEnabled: Bool { didSet { defaults.set(soundEnabled, forKey: "soundEnabled") } }
+    static let hoverDelays = [300, 500, 800, 1000]
+    @Published var hoverCenterEnabled: Bool { didSet { saveHover(hoverCenterEnabled, oldValue, "hoverCenterEnabled") } }
+    @Published var hoverDelayMS: Int { didSet { saveHover(hoverDelayMS, oldValue, "hoverDelayMS") } }
+    @Published var hoverPulseEnabled: Bool { didSet { saveHover(hoverPulseEnabled, oldValue, "hoverPulseEnabled") } }
+    @Published var hoverPreviewEnabled: Bool { didSet { saveHover(hoverPreviewEnabled, oldValue, "hoverPreviewEnabled") } }
+    @Published var hoverEdgeScrollEnabled: Bool { didSet { saveHover(hoverEdgeScrollEnabled, oldValue, "hoverEdgeScrollEnabled") } }
+
+    private func saveHover<Value: Equatable>(_ value: Value, _ oldValue: Value, _ key: String) {
+        guard value != oldValue else { return }
+        defaults.set(value, forKey: key)
+        changes.send(.hover)
+    }
+
     @Published var batteryMonitoringEnabled: Bool { didSet { defaults.set(batteryMonitoringEnabled, forKey: "batteryMonitoringEnabled"); if oldValue != batteryMonitoringEnabled { changes.send(.battery) } } }
     @Published var excludedApps: String { didSet { defaults.set(excludedApps, forKey: "excludedApps"); if oldValue != excludedApps { changes.send(.exclusions) } } }
     @Published var appearance: String { didSet { defaults.set(appearance, forKey: "appearance"); applyAppearance() } }
@@ -43,6 +56,8 @@ final class Preferences: ObservableObject {
         self.syncCodeStorage = syncCodeStorage
         defaults.register(defaults: ["maxItems": 1000, "maxDays": 30, "pasteAutomatically": true,
                                      "alwaysPastePlainText": false, "automaticallyRecognizeImages": false, "soundEnabled": false, "batteryMonitoringEnabled": true,
+                                     "hoverCenterEnabled": true, "hoverDelayMS": 500, "hoverPulseEnabled": true,
+                                     "hoverPreviewEnabled": true, "hoverEdgeScrollEnabled": false,
                                      "appearance": "system", "lanSyncEnabled": false,
                                      "lanSyncUpdatesClipboard": true, "feigeIngestEnabled": false,
                                      "feigeIngestUpdatesClipboard": true, "iCloudSyncEnabled": false,
@@ -53,6 +68,12 @@ final class Preferences: ObservableObject {
         alwaysPastePlainText = defaults.bool(forKey: "alwaysPastePlainText")
         automaticallyRecognizeImages = defaults.bool(forKey: "automaticallyRecognizeImages")
         soundEnabled = defaults.bool(forKey: "soundEnabled")
+        hoverCenterEnabled = defaults.bool(forKey: "hoverCenterEnabled")
+        let delay = defaults.integer(forKey: "hoverDelayMS")
+        hoverDelayMS = Self.hoverDelays.contains(delay) ? delay : 500
+        hoverPulseEnabled = defaults.bool(forKey: "hoverPulseEnabled")
+        hoverPreviewEnabled = defaults.bool(forKey: "hoverPreviewEnabled")
+        hoverEdgeScrollEnabled = defaults.bool(forKey: "hoverEdgeScrollEnabled")
         batteryMonitoringEnabled = defaults.bool(forKey: "batteryMonitoringEnabled")
         excludedApps = defaults.string(forKey: "excludedApps") ?? ""
         appearance = defaults.string(forKey: "appearance") ?? "system"
