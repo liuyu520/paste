@@ -5,6 +5,32 @@ import KeyboardShortcuts
 enum ShelfCardLayout {
     static let spacing: CGFloat = 14
     static let padding: CGFloat = 26
+
+    @MainActor
+    static func centerX(at index: Int) -> CGFloat {
+        padding + CGFloat(index) * (ClipCard.width + spacing) + ClipCard.width / 2
+    }
+
+    @MainActor
+    @discardableResult
+    static func reveal(_ index: Int, in scroll: NSScrollView, restoring offset: CGFloat? = nil, animated: Bool = false) -> Bool {
+        guard let document = scroll.documentView else { return false }
+        document.layoutSubtreeIfNeeded()
+        let viewport = scroll.contentView.bounds
+        let leading = document.bounds.minX
+        let center = leading + centerX(at: index)
+        let target = offset ?? (index == 0 ? leading : center - viewport.width / 2)
+        let x = min(max(leading, target), max(leading, document.bounds.maxX - viewport.width))
+        guard abs(x - viewport.minX) >= 1 else { return false }
+        let origin = NSPoint(x: x, y: viewport.minY)
+        if animated {
+            scroll.contentView.animator().setBoundsOrigin(origin)
+        } else {
+            scroll.contentView.scroll(to: origin)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        return true
+    }
 }
 
 /// Resolve fixed-width card positions after native layout. LazyHStack's cached scroll-to-ID
@@ -32,6 +58,7 @@ private struct ShelfScrollPosition: NSViewRepresentable {
             guard self.selection != selection || self.request != request else { return }
             let restore = model?.restoredScroll
             pendingX = self.request != request && restore?.request == request ? restore?.x : nil
+            if model?.cardScrollView === enclosingScrollView { model?.resetCardHover() }
             self.selection = selection
             self.request = request
             pendingIndex = index
@@ -40,22 +67,29 @@ private struct ShelfScrollPosition: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            let notifications = NotificationCenter.default
+            notifications.removeObserver(self, name: NSView.boundsDidChangeNotification, object: nil)
+            guard window != nil, let scroll = enclosingScrollView else { return }
+            notifications.addObserver(self, selector: #selector(viewportChanged),
+                                      name: NSView.boundsDidChangeNotification, object: scroll.contentView)
             DispatchQueue.main.async { [weak self] in self?.scrollToPendingSelection() }
         }
 
+        @objc private func viewportChanged(_ notification: Notification) {
+            guard model?.cardScrollView === enclosingScrollView else { return }
+            model?.resetCardHover(interruptAnimation: false)
+        }
+
         private func scrollToPendingSelection() {
-            guard let index = pendingIndex, let scroll = enclosingScrollView, let document = scroll.documentView else { return }
-            model?.cardScrollView = scroll
+            guard let scroll = enclosingScrollView, scroll.documentView != nil else { return }
+            // A hidden shelf can finish layout after the visible one when both share a model.
+            if window?.isVisible == true || model?.cardScrollView?.window?.isVisible != true {
+                model?.cardScrollView = scroll
+            }
+            guard let index = pendingIndex else { return }
             pendingIndex = nil
-            document.layoutSubtreeIfNeeded()
-            let viewport = scroll.contentView.bounds
-            let leading = document.bounds.minX
-            let center = leading + ShelfCardLayout.padding + CGFloat(index) * (ClipCard.width + ShelfCardLayout.spacing) + ClipCard.width / 2
-            let target = pendingX ?? (index == 0 ? leading : center - viewport.width / 2)
+            ShelfCardLayout.reveal(index, in: scroll, restoring: pendingX)
             pendingX = nil
-            let x = min(max(leading, target), max(leading, document.bounds.maxX - viewport.width))
-            scroll.contentView.scroll(to: NSPoint(x: x, y: viewport.minY))
-            scroll.reflectScrolledClipView(scroll.contentView)
         }
     }
 }

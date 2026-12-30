@@ -115,6 +115,7 @@ private struct CardTapGesture: ViewModifier {
 struct ClipCard: View {
     @ObservedObject var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let clip: Clip
     let index: Int
     let height: CGFloat
@@ -125,6 +126,10 @@ struct ClipCard: View {
     static let width: CGFloat = 230
     private var selected: Bool { model.selectedID == clip.id }
     private var tint: Color { Palette.tint(clip.kind) }
+    private var borderColor: Color {
+        if selected { return Palette.accent }
+        return hovered ? Palette.accent.opacity(0.55) : .primary.opacity(0.08)
+    }
     private var historyPinTitle: String {
         clip.isHistoryPinned ? "取消置顶" : model.collection == AppModel.historyCollection ? "置顶" : "在历史中置顶"
     }
@@ -133,8 +138,19 @@ struct ClipCard: View {
         cardSurface
             .contextMenu { contextMenu }
             .modifier(CardTapGesture(model: model, clip: clip))
-            .onHover { hovered = $0 }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active:
+                    if !hovered { hovered = true }
+                    model.hoverHistoryCard(clip.id, at: NSEvent.mouseLocation)
+                case .ended:
+                    hovered = false
+                    model.leaveHistoryCard(clip.id)
+                }
+            }
+            .onDisappear { model.leaveHistoryCard(clip.id) }
             .onDrag {
+                model.resetCardHover()
                 model.draggedClipID = clip.id
                 model.suppressHistoryClick = true
                 return HistoryClipDropDelegate.provider(for: clip.id)
@@ -186,7 +202,21 @@ struct ClipCard: View {
                     }
             }
             .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Palette.accent : .primary.opacity(hovered ? 0.20 : 0.08), lineWidth: selected ? 2 : 1))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(borderColor, lineWidth: selected ? 2 : 1))
+            .overlay {
+                if let highlight = model.hoverHighlight, highlight.id == clip.id {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
+                        let progress = context.date.timeIntervalSince(highlight.start) / AppModel.hoverHighlightDuration
+                        let pulse = reduceMotion ? 1 : pow(sin(.pi * 3 * progress), 2)
+                        RoundedRectangle(cornerRadius: 12)
+                            .strokeBorder(Palette.accent, lineWidth: 3)
+                            .shadow(color: Palette.accent.opacity(0.65), radius: 5)
+                            .opacity(pulse)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
             .shadow(color: .black.opacity(selected ? 0.10 : 0.035), radius: selected ? 8 : 3, y: 3)
             .contentShape(RoundedRectangle(cornerRadius: 12))
     }

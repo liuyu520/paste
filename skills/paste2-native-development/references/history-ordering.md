@@ -1,6 +1,6 @@
 # 历史排序与滚动定位
 
-用于历史卡片能拖但不换位置、刷新后恢复旧顺序、置顶/筛选中的重排，以及移动后卡片留在可视区外。先核对当前源码；下面描述本项目已实现的行为，不把它扩展成所有列表的统一排序规则。
+用于历史卡片悬停居中、滚动抖动、能拖但不换位置、刷新后恢复旧顺序、置顶/筛选中的重排，以及移动后卡片留在可视区外。先核对当前源码；下面描述本项目已实现的行为，不把它扩展成所有列表的统一排序规则。
 
 ## 按链路定位并复用入口
 
@@ -44,6 +44,16 @@
 3. 方向选择、置顶、重排和 `scrollToStart()` 使用同一定位路径；没有相关选择变化或新请求时不反复定位，避免覆盖手动滚动。
 
 这套计算依赖当前等宽横向卡片。卡片宽度取 `ClipCard.width`，间距及留白取 `ShelfCardLayout`；修改尺寸时同步维护这些入口。若改成变宽、换行或另一种布局，应重新设计定位和验收，不能继续套用固定索引坐标。
+
+## 悬停居中与防抖
+
+先区分三种动作。普通悬停只移动视口，保持 `selectedID`、回车目标、历史顺序和剪贴板内容不变。拖动经过卡片只显示插入提示。点击、方向键和 Home 仍走各自的选择逻辑。
+
+- **进入与换卡**　`ClipCard.onContinuousHover` 立即更新描边，将记录 ID 和 `NSEvent.mouseLocation` 交给 [AppModel.swift](../../../Sources/Paste2/AppModel.swift) 的 `hoverHistoryCard`。只在历史分组、非时间回溯、筛选已生效且未按鼠标键时计时。复用 `afterHover`，卡片用 `cardHoverDelay`（500ms），标签和回到最左边保留 `hoverActivationDelay`（100ms）。同卡移动不重启计时，换卡取消旧任务，离开或视图消失只通过 `leaveHistoryCard` 取消匹配的 ID，防止迟到的退出事件取消新目标。
+- **滚动目标**　到期后检查面板附属弹窗，按 ID 从当前 `visibleClips` 重新取索引。复用 `ShelfCardLayout.centerX(at:)` 和 `reveal`，首尾按可滚动范围截断，偏差小于 1pt 则跳过。当前动画为 180ms 缓出，系统开启减弱动态效果时立即定位。不要为居中改选中项、发起排序或另建滚动坐标。
+- **静止连跳**　内容移动也会让别的卡片进入静止指针下。`ShelfScrollPosition.Anchor` 只监听所在滚动区的 `NSClipView` 边界变化，通过 `resetCardHover(interruptAnimation: false)` 取消待触发任务、记录屏幕坐标，保留正在执行的动画。指针从该点移开至少 4pt 才能重新计时。用屏幕坐标判断，卡片局部坐标会随滚动变化。
+- **中途回弹**　直接调用 `scroll(to:)` 无法停止已提交的 AppKit 动画。用户点击、滚轮、按键、开始拖动、切换筛选、收起面板或新定位请求要优先。复用 `resetCardHover()`，在零时长 `NSAnimationContext` 中用 `viewport.animator().setBoundsOrigin(viewport.bounds.origin)` 停在当前位置，再执行新操作。动画完成后的状态更新回到主线程。
+- **有描边但窗口没动**　多个面板共用模型时，核对 `model.cardScrollView` 是否指向可见面板。隐藏面板的延后布局不能抢走绑定，非当前滚动区的通知也不能取消当前悬停。验收方法见[原生手势自测](../../paste2-native-gesture-verification/SKILL.md#验证悬浮接线)。
 
 ## 验证行为与可见性
 

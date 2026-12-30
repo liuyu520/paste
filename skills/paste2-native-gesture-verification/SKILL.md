@@ -1,6 +1,6 @@
 ---
 name: paste2-native-gesture-verification
-description: "在 Paste2 自测里验证面板的原生点击与悬浮手势，全程不移动用户鼠标、不向前台应用发送输入。用于新增或修改分组标签、卡片的 onTapGesture、Button、onHover 后需要证据；排查“自测点不到卡片”“标签悬浮不切换”；用进程内辅助功能树定位 SwiftUI 控件。不用于跨应用粘贴、全局热键和物理鼠标验收。"
+description: "在 Paste2 自测里验证面板的原生点击与悬浮手势，全程不移动用户鼠标、不向前台应用发送输入。用于新增或修改分组标签、卡片的 onTapGesture、Button、onHover、onContinuousHover 后需要证据；排查“自测点不到卡片”“标签悬浮不切换”“历史卡片悬停居中连跳或被 Home 打断后回弹”；用进程内辅助功能树定位 SwiftUI 控件。不用于跨应用粘贴、全局热键和物理鼠标验收。"
 ---
 
 # 原生点击与悬浮手势的自测
@@ -40,9 +40,10 @@ Paste2 的卡片、分组标签和工具栏图标是 SwiftUI 手势。默认自�
 | `collect(in:role:)` | 按角色收集辅助功能节点 |
 | `verifyHoverAndSingleClick(delegate:)` | 模型层：`hoverCollection` 只允许历史/临时、拒绝图片/收藏/收藏夹，覆盖 100ms、提前离开和当前分组；`hoverScrollToStart` 的触发与取消；`useOnSingleClick` 的等待、双击、取消、换卡片 |
 | `verifyShelfGestures(delegate:)` | 默认自测里的点击检查，报告项 `singleClickUse` |
-| `verifyTabHoverTracking(delegate:)` | 需手动开启的悬浮接线检查，报告项 `tabHoverTracking` |
+| `verifyHistoryCardHover(delegate:directory:)` | 默认用模拟悬停位置驱动真实滚动区，报告项 `historyCardHover` |
+| `verifyHoverTracking(delegate:directory:)` | 按需验证标签、回到最左边和卡片的窗口跟踪事件，沿用报告项 `tabHoverTracking` |
 
-业务入口在 [AppModel.swift](../../Sources/Paste2/AppModel.swift)：`hoverCollection(_:)`、`hoverScrollToStart(_:)`、`usesOnSingleClick(_:)`、`useOnSingleClick(_:)`、`cancelSingleClickUse()`。
+历史卡片的计时、坐标、动画和取消逻辑见[悬停居中与防抖](../paste2-native-development/references/history-ordering.md#悬停居中与防抖)。其他业务入口在 [AppModel.swift](../../Sources/Paste2/AppModel.swift)：`hoverCollection(_:)`、`hoverScrollToStart(_:)`、`usesOnSingleClick(_:)`、`useOnSingleClick(_:)`、`cancelSingleClickUse()`。
 
 ## 新增一个点击检查
 
@@ -56,7 +57,7 @@ Paste2 的卡片、分组标签和工具栏图标是 SwiftUI 手势。默认自�
    defer { NSApp.accessibilitySetValue(previous, forAttribute: attribute) }
    ```
 
-3. `let (tabs, cards) = try scrollAreas(in: window)`，再算目标点。卡片横坐标是 `cards.minX + ShelfCardLayout.padding + index * (ClipCard.width + ShelfCardLayout.spacing) + ClipCard.width / 2`，纵坐标取 `cards.midY`。
+3. `let (tabs, cards) = try scrollAreas(in: window)`，再算目标点。处于最左端时，卡片横坐标是 `cards.minX + ShelfCardLayout.centerX(at: index)`，纵坐标取 `cards.midY`。
 4. `click(point, in: window, count: 1)`。同一次检查里对同一个 `Button` 只点一下；连续多次点击的命中情况没有验证过。
 5. 用能观察到的结果断言（`model.selectedID`、`model.collection`、记录器），失败信息带上点击坐标和实际状态。
 6. `defer` 里依次 `window.orderOut(nil)`、恢复标志和 `onUse`、`model.cancelSingleClickUse()`。
@@ -65,23 +66,24 @@ Paste2 的卡片、分组标签和工具栏图标是 SwiftUI 手势。默认自�
 
 ## 验证悬浮接线
 
-默认自测只验证模型层的 100ms 逻辑，因为 `onHover` 只认窗口服务器的跟踪事件。要证明“鼠标停在历史标签上 → 触发切换”和“鼠标停在回到最左边图标上 → 选中首张卡片”这两条接线真的通，对手头的隔离副本这样运行：
+默认 `--self-test` 分开验证两种延迟。`tabHover` 检查 100ms 的模型逻辑。`historyCardHover` 在真实面板滚动区用模拟指针位置检查 500ms 居中，覆盖提前离开、换卡后旧退出事件、同卡移动不重置、静止时不连跳和手动滚动取消。核对过程中横向偏移单调、没有越过目标，最终第 4 张卡片的中心与视口中心相差小于 1pt，选择保持不变。对照 `shelf-start.png` 和 `shelf-hover-centered.png`。
+
+检查中断时看日志 `History hover: interrupted at x=`。起点为 150pt，只有中断位置严格介于起点和目标之间，才能证明在动画途中调用了 `scrollToStart()`。等待原动画结束后仍应停在最左端。开启减弱动态效果时可能直接到达目标，此时只报告最终位置。Home 和 ⌘← 的按键路由另由 `verifyScrollToStart` 检查。
+
+要验证 SwiftUI 事件接线，按[构建与验收](../paste2-native-development/references/build-and-validation.md) 先取得预检通过的隔离应用副本。下面的 `validation_dir` 指包含该副本的目录。此项会短时接收真实点击，仅在适合进行窗口跟踪验证时手动开启。
 
 ```sh
 PASTE2_HOVER_TRACKING=1 PASTE2_ARTIFACTS="$validation_dir/artifacts" \
   "$validation_dir/Paste2.app/Contents/MacOS/Paste2" --self-test
 ```
 
-检查过程：先在屏幕外布局并量出控件位置，再把同一个窗口移动到静止光标下，使“历史”标签跨过光标；移出后再把“回到最左边”按钮对准光标移入。报告里 `tabHoverTracking` 应为 `the window server's own enter events under a resting cursor switched from favorites to history and returned the selection to the first card`。
+`verifyHoverTracking` 先在屏外完成布局，再将同一个无边框窗口移到静止光标下。依次验证收藏切回历史、回到首张、悬停第 4 张。卡片阶段只模拟上一次指针位置，当前进入事件由窗口服务器产生。约 250ms 时检查仍在起点并保存 `shelf-hover-tracking.png`，再等 1100ms，检查第 4 张居中且仍选中首张。用本轮 `smoke-test.json` 的 `tabHoverTracking` 确认三个动作均已执行。
 
-开启后的代价和前提：
+- 窗口关闭了点击穿透。标签和按钮每次约 400ms，卡片阶段约 1.35 秒，期间窗口覆盖区域会接收点击。保持光标静止且不按鼠标键，不移动用户光标或向其他应用投递输入。
+- 标签和按钮检查会因光标移动最多尝试三次，卡片阶段单次检查。macOS 会限制窗口顶边。光标需处于桌面区域，且上方要留出从窗口顶部到目标点的高度。卡片中心比工具栏更靠下，距屏幕顶边 40pt 不能保证卡片能放到光标下。失败先核对实际窗口和光标位置。
+- 若报 `tracked hover did not settle`，检查 `cursor moved`、`bound scroll` 和悬停截图。光标未动且 `bound scroll: false` 时，先查共享模型的隐藏面板是否在布局后覆盖了可见面板的滚动区绑定。保留失败日志，修复后在同一双窗口场景复验。
 
-- 这个窗口必须接收真实事件，所以关闭了点击穿透；它所在的区域在每次约半秒内会吞掉用户的真实点击。因此不放进默认的 `scripts/test.sh`。
-- 需要光标在屏幕上，并且没有按住鼠标键；按住时检查直接报错。光标在半秒内移动会重试，最多 3 次，仍移动则报错。
-- 光标要在菜单栏以下的桌面区域里，并且离屏幕上沿至少约 40pt。标签和工具栏按钮位于窗口顶部，而 macOS 不让窗口顶边越过菜单栏下沿，所以光标在菜单栏上或贴着屏幕顶端时，控件放不到光标下面。这时报的是 `the history tab could not be placed under the cursor` 或 `the return-to-start button could not be placed under the cursor`，属于放置限制而不是悬浮失效：把光标往下挪一点再跑。实测光标在屏幕左沿（x 为 0）时可以正常触发。
-- 光标本身不会被移动。全程没有 `CGEvent`、`CGWarpMouseCursorPosition`，也不向其他应用投递事件。
-
-这一项只证明“进入事件 → 100ms 后触发”。下面几种情形没有自动验证，因为它们需要真实的鼠标移动或按键，只能手动确认：
+窗口跟踪覆盖真实进入事件和最终状态。下面几种情形没有自动验证，因为它们需要真实的鼠标移动或按键，只能手动确认：
 
 - 光标快速划过历史/临时标签或回到最左边图标时不触发。
 - 图片、收藏和收藏夹标签即使停留也不因悬浮切换，仍只响应点击。
@@ -112,5 +114,6 @@ git worktree remove --force "$validation_dir/base"
 
 - `singleClickUse`：证明真实视图在进程内合成点击下的行为，不等于物理鼠标验收，也不证明内容已被外部应用接收。
 - `tabHover`：只说明模型层逻辑，包括历史/临时白名单、其他分组拒绝以及回到最左边的延迟/取消。拖动保护和“面板出现时静止光标”保护没有被触发过，报告里如实写着 `not exercised`。
-- `tabHoverTracking`：默认是 `not run`，只有带环境变量运行才是真实进入事件的证据。
+- `historyCardHover` 记录模拟位置下的滚动和取消结果，单独说明是否采到动画中间位置。
+- `tabHoverTracking` 默认是 `not run`。开启后核对本次报告中的标签、按钮和卡片结果，不能仅凭环境变量或旧截图判定通过。
 - 没有带 `PASTE2_HOVER_TRACKING=1` 跑过，就不要写悬浮接线已验证；上述手动情形没有确认过，就单列出来。

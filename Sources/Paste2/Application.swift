@@ -58,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var pasteEnvironment: PasteEnvironment
     var screenshotEnvironment: ScreenshotEnvironment
     var presentWindow: (NSWindow) -> Void
-    private var keyMonitor: Any?
+    private var shelfEventMonitor: Any?
     private var clickMonitor: Any?
     private(set) var pasteTask: Task<Void, Never>?
     private(set) var screenshotTask: Task<Void, Never>?
@@ -154,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         cancelScreenshot()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         model.stopServices()
-        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        if let shelfEventMonitor { NSEvent.removeMonitor(shelfEventMonitor) }
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
     }
 
@@ -369,6 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func hideShelf() {
         // A click still waiting to paste must not fire into a panel the user has just dismissed.
         model.cancelPendingUse()
+        model.resetCardHover()
         panel.orderOut(nil)
     }
 
@@ -667,8 +668,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func installEventMonitors() {
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, NSApp.keyWindow === self.panel, self.model.preview == nil,
+        shelfEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
+            guard let self else { return event }
+            if event.window === self.panel { self.model.resetCardHover() }
+            guard event.type == .keyDown, NSApp.keyWindow === self.panel, self.model.preview == nil,
                   self.model.editor == nil, self.model.textRecognitionClip == nil else { return event }
             return self.handleKey(event) ? nil : event
         }

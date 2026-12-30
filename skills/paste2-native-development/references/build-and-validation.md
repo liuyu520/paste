@@ -74,6 +74,7 @@ PASTE2_ARTIFACTS="$PWD/artifacts/validation" \
 | 电量监控 | `BatteryMonitorTests` 与 `--self-test` 中的 `BatterySelfTest` | 阈值、5 分钟检查、高于 50% 的 10 分钟提醒、缩短周期的真实定时器、服务接线及通知授权/取消分支；不证明真实等待或系统横幅 |
 | 分发结构 | 严格签名 + 复制到临时路径运行 | 应用结构、资源定位、可迁移运行 |
 | action 接线 | 实际 NSMenu action、controller 按键入口 | 控件路径调用真实业务状态 |
+| 历史卡片悬停居中与防抖 | `verifyHistoryCardHover`（`historyCardHover`）和按需开启的 `verifyHoverTracking`（`tabHoverTracking`） | 默认用模拟位置检查原生滚动、选中项和 Home 中断。开启窗口跟踪后再检查真实进入事件，见[悬浮接线与截图](../../paste2-native-gesture-verification/SKILL.md#验证悬浮接线) |
 | 历史/临时标签与回到最左边悬浮、卡片单击即用 | `--self-test` 的 `SelfTest.verifyHoverAndSingleClick`、`verifyShelfGestures`（报告项 `tabHover`、`singleClickUse`），以及手动开启的 `PASTE2_HOVER_TRACKING=1`（`tabHoverTracking`） | 模型层的 100ms 与单击时序、真实视图在进程内合成点击下的行为、窗口服务器真实进入事件触发历史切换和回到首张卡片；不覆盖拖动中不切换、面板出现时静止光标不切换，也不等于物理鼠标验收，详见 [原生点击与悬浮手势的自测](../../paste2-native-gesture-verification/SKILL.md) |
 | 直接粘贴回归 | `--self-test` 中的 `PasteSelfTest`：命名剪贴板与替换后的 `PasteEnvironment` | 目标捕获、共用 action、权限分支、焦点/计数冲突和取消；不证明系统事件已被外部应用接收 |
 | 新设置接线 | `PasteSelfTest.verifyPlainTextPreference`、`SelfTest.verifyCloudSyncWiring` | 偏好/书签持久化、实际 action、队列和暂停/停止；不改用户真实偏好或云目录 |

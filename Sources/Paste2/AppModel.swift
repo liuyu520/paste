@@ -589,6 +589,7 @@ final class AppModel: ObservableObject {
 
     @discardableResult
     func prepareForPresentation() -> Task<Void, Never> {
+        resetCardHover()
         if let beforeTimeline {
             kind = beforeTimeline.kind
         }
@@ -676,33 +677,96 @@ final class AppModel: ObservableObject {
         cancelSingleClickUse()
     }
 
-    /// Hovering the history or temporary tab selects it exactly like clicking it. Leaving earlier
-    /// cancels. A held mouse button means a drag is underway, so the drop targets stay where they are.
     static let hoverActivationDelay: Duration = .milliseconds(100)
+    static let cardHoverDelay: Duration = .milliseconds(500)
     private var hoverTask: Task<Void, Never>?
     private var scrollHoverTask: Task<Void, Never>?
+    private var cardHover: (id: String, task: Task<Void, Never>)?
+    private var blockedCardPoint: NSPoint?
+    private var centerCardTask: Task<Void, Never>?
+    static let hoverHighlightDuration: TimeInterval = 2
+    @Published private(set) var hoverHighlight: (id: String, start: Date)?
+
+    /// Dragging must leave the drop targets in place, even if it starts during the wait.
+    private func afterHover(_ delay: Duration, perform action: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task {
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled, NSEvent.pressedMouseButtons == 0 else { return }
+            action()
+        }
+    }
+
     func hoverCollection(_ id: String?) {
         hoverTask?.cancel()
         hoverTask = nil
         guard let id, id == Self.historyCollection || id == Self.temporaryCollection,
               id != collection, NSEvent.pressedMouseButtons == 0 else { return }
-        hoverTask = Task {
-            try? await Task.sleep(for: Self.hoverActivationDelay)
-            guard !Task.isCancelled, id != collection, NSEvent.pressedMouseButtons == 0 else { return }
-            collection = id
+        hoverTask = afterHover(Self.hoverActivationDelay) { [weak self] in
+            guard let self, id != self.collection else { return }
+            self.collection = id
         }
     }
 
-    /// Hovering the return-to-start button performs that action after the same short wait.
     func hoverScrollToStart(_ inside: Bool) {
         scrollHoverTask?.cancel()
         scrollHoverTask = nil
         guard inside, !clips.isEmpty, NSEvent.pressedMouseButtons == 0 else { return }
-        scrollHoverTask = Task {
-            try? await Task.sleep(for: Self.hoverActivationDelay)
-            guard !Task.isCancelled, !clips.isEmpty, NSEvent.pressedMouseButtons == 0 else { return }
-            scrollToStart()
+        scrollHoverTask = afterHover(Self.hoverActivationDelay) { [weak self] in self?.scrollToStart() }
+    }
+
+    /// Scrolling can deliver an enter event for a different card under a stationary pointer.
+    /// Re-arm only after deliberate movement in screen coordinates, including within that card.
+    func resetCardHover(at point: NSPoint = NSEvent.mouseLocation, interruptAnimation: Bool = true) {
+        cardHover?.task.cancel()
+        cardHover = nil
+        blockedCardPoint = point
+        guard interruptAnimation, let centerCardTask else { return }
+        centerCardTask.cancel()
+        self.centerCardTask = nil
+        // A direct scroll does not cancel AppKit's in-flight bounds animation (e.g. Home).
+        guard hoverHighlight == nil, let viewport = cardScrollView?.contentView else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            viewport.animator().setBoundsOrigin(viewport.bounds.origin)
         }
+    }
+
+    func leaveHistoryCard(_ id: String) {
+        guard cardHover?.id == id else { return }
+        cardHover?.task.cancel()
+        cardHover = nil
+    }
+
+    func hoverHistoryCard(_ id: String, at point: NSPoint) {
+        guard collection == Self.historyCollection, aroundID == nil,
+              cardHover?.id != id, hoverHighlight?.id != id else { return }
+        if let blockedCardPoint, hypot(point.x - blockedCardPoint.x, point.y - blockedCardPoint.y) < 4 { return }
+        guard NSEvent.pressedMouseButtons == 0, displayedFilter == historyFilter else { return }
+        blockedCardPoint = nil
+        cardHover?.task.cancel()
+        let task = afterHover(Self.cardHoverDelay) { [weak self] in
+            guard let self, let scroll = self.cardScrollView, scroll.window?.attachedSheet == nil,
+                  let index = self.visibleClips.firstIndex(where: { $0.id == id }) else { return }
+            self.resetCardHover()
+            // Viewport changes cancel dwell, but the scroll and its highlight share one lifetime.
+            self.centerCardTask = Task {
+                guard !Task.isCancelled else { return }
+                var moved = false
+                await NSAnimationContext.runAnimationGroup { context in
+                    context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
+                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    moved = ShelfCardLayout.reveal(index, in: scroll, animated: true)
+                }
+                guard !Task.isCancelled else { return }
+                if moved {
+                    self.hoverHighlight = (id, .now)
+                    try? await Task.sleep(for: .seconds(Self.hoverHighlightDuration))
+                    self.hoverHighlight = nil
+                }
+                if !Task.isCancelled { self.centerCardTask = nil }
+            }
+        }
+        cardHover = (id, task)
     }
 
     /// 置顶 and 收藏 clips are used by a single click. The action waits briefly so that a habitual
@@ -1113,6 +1177,7 @@ final class AppModel: ObservableObject {
     }
 
     private func scheduleReload(immediate: Bool = false) {
+        resetCardHover()
         beforeTimeline = nil
         aroundID = nil
         cancelPendingUse()

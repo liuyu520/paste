@@ -1,6 +1,6 @@
 ---
 name: paste2-native-development
-description: "开发、维护和验收本项目 Paste2 原生 macOS 应用。用于剪贴板历史搜索、拼音与 OCR 高亮、置顶保留、快速回车、⌘↑ 恢复搜索、前后复制记录回溯、面板重开与分组切换、历史/临时标签与回到最左边悬浮 100ms 触发、置顶与收藏卡片单击即用、原生点击与悬浮手势自测、剪贴板历史原地编辑与拖动排序、24 小时临时区与合并复制、快捷键截屏卡顿、多屏选区与截图编辑、标注文字回车延迟切回选择、同步、电量告警、充电中间隔、右上角电量卡片的关闭与 20/30 分钟压制、钥匙串与诊断、Markdown 预览、用 Nimble Commander 打开本地文件夹、本地项目源码借鉴、粘贴和旧副本排障、本机安装和跨 Mac 打包，以及空间预算不足、强制打包和用 rz 下载 DMG；不用于网页 Clipboard API 或无源码第三方应用控制。"
+description: "开发、维护和验收本项目 Paste2 原生 macOS 应用。用于剪贴板历史搜索、拼音与 OCR 高亮、置顶保留、快速回车、⌘↑ 恢复搜索、前后复制记录回溯、面板重开与分组切换、历史卡片悬停居中与防抖、历史/临时标签与回到最左边悬浮 100ms 触发、置顶与收藏卡片单击即用、原生点击与悬浮手势自测、剪贴板历史原地编辑与拖动排序、24 小时临时区与合并复制、快捷键截屏卡顿、多屏选区与截图编辑、标注文字回车延迟切回选择、同步、电量告警、充电中间隔、右上角电量卡片的关闭与 20/30 分钟压制、钥匙串与诊断、Markdown 预览、用 Nimble Commander 打开本地文件夹、本地项目源码借鉴、粘贴和旧副本排障、本机安装和跨 Mac 打包，以及空间预算不足、强制打包和用 rz 下载 DMG；不用于网页 Clipboard API 或无源码第三方应用控制。"
 ---
 
 # Paste2 原生应用开发
@@ -23,6 +23,7 @@ description: "开发、维护和验收本项目 Paste2 原生 macOS 应用。用
 | 关键词、应用与日期筛选、拼音、容错、相关度、命中摘要 | [HistorySearch.swift](../../Sources/Paste2Core/HistorySearch.swift) 的 `HistorySearch`、`searchExcerpt` 和 `HistoryStore.forEachClip` |
 | 状态、搜索防抖、刷新竞争 | [AppModel.swift](../../Sources/Paste2/AppModel.swift)：共享状态与 action |
 | 历史拖动排序、置顶与移动后定位 | [ClipCard.swift](../../Sources/Paste2/Views/ClipCard.swift) 的 `HistoryClipDropDelegate` → `AppModel.moveHistoryClip` → `HistoryStore.moveHistoryClip`；[ShelfView.swift](../../Sources/Paste2/Views/ShelfView.swift) 的 `ShelfScrollPosition`。收起时保留前两张置顶和其余命中的置顶，走 `Clip.visibleShelfCards` / `AppModel.visibleClips`，不改查询或导出 |
+| 历史卡片悬停 500ms 居中、静止连跳、Home 后回弹 | [ClipCard.swift](../../Sources/Paste2/Views/ClipCard.swift) 的 `onContinuousHover` → `AppModel.hoverHistoryCard` → `ShelfCardLayout.reveal`。只滚动视口，保留选择和排序。见[悬停居中与防抖](references/history-ordering.md#悬停居中与防抖) |
 | 历史/临时标签与回到最左边悬浮 100ms 触发 | [ShelfView.swift](../../Sources/Paste2/Views/ShelfView.swift) 的 `collectionButton` / `scroll-to-start` → `AppModel.hoverCollection` / `hoverScrollToStart`；其他分组标签只响应点击 |
 | 置顶与收藏卡片单击即用 | `ClipCard` 的 `CardTapGesture` → `AppModel.usesOnSingleClick`、`useOnSingleClick` → 同一个 `onUse`；`AppDelegate.hideShelf` 取消未触发的那次 |
 | 在自测里驱动点击与悬浮 | [paste2-native-gesture-verification](../paste2-native-gesture-verification/SKILL.md)：`SelfTest` 的 `shelfWindow`、`scrollAreas`、`click` 与手动开启的 `PASTE2_HOVER_TRACKING=1` |
@@ -53,7 +54,7 @@ description: "开发、维护和验收本项目 Paste2 原生 macOS 应用。用
 - 修改采集、还原、存储或异步刷新：读 [剪贴板与状态约束](references/clipboard-and-state.md)。
 - 面板重开后仍停在收藏夹、残留旧搜索词，或无搜索时丢失选择或滚动位置时，读[面板重开与历史分组](references/clipboard-and-state.md#面板重开与历史分组)。
 - 修改分组标签悬浮、置顶或收藏卡片单击即用，或自测报 `reopening from images did not restore history`：读[面板重开与历史分组](references/clipboard-and-state.md#面板重开与历史分组)和[原生交互](references/clipboard-and-state.md#原生交互)。
-- 要在自测里点击卡片或标签、验证 `onHover` 接线、用辅助功能树定位控件，或自测偶发失败需要对照改动前的提交：读 [paste2-native-gesture-verification](../paste2-native-gesture-verification/SKILL.md)。
+- 要在自测里点击卡片或标签、验证 `onHover` / `onContinuousHover` 接线、用辅助功能树定位控件，或自测偶发失败需要对照改动前的提交：读 [paste2-native-gesture-verification](../paste2-native-gesture-verification/SKILL.md)。
 - 修改卡片右键「编辑…」、面板 ⌘E、保存后定位，或排查编辑后多出一项、丢格式、预览仍显示旧内容时，读 [历史记录原地编辑](references/history-content-editing.md)。
 - 修改临时区的期限、快捷键、撤销或合并复制：先读下方「临时区开发与验收」。
 - 卡片能拖但不换位置、排序刷新后丢失、置顶/筛选中的重排、收起置顶的默认值，或移动后看不到卡片：读 [历史排序与滚动定位](references/history-ordering.md)。自测通过不等于鼠标拖动已验收。
