@@ -130,7 +130,7 @@ enum PicoAdoptionSelfTest {
         raw.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(200))
         try SelfTest.render(raw, to: directory.appendingPathComponent("markdown-source.png"))
-        await delegate.use(clip, plainText: false, copyOnly: true).value
+        await delegate.use(clip, action: .copy).value
         guard delegate.model.pasteboard.string(forType: .string) == text,
               try await delegate.model.store.payload(for: id) == payload else { throw SelfTest.Failure("Markdown preview altered original copy") }
         try await delegate.model.store.delete(id)

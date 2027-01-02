@@ -34,7 +34,7 @@ enum PasteSelfTest {
         model.selectedID = clip.id
 
         // A first launch may have no recoverable target: copy and explain why.
-        await delegate.use(clip, plainText: false, copyOnly: false).value
+        await delegate.use(clip, action: .paste).value
         try require(model.error?.contains("未找到之前的应用") == true && fixture.posts.isEmpty,
                     "missing target silently succeeded")
         try require(model.pasteboard.string(forType: .string) == ClipboardReader.plainText(payload),
@@ -47,9 +47,10 @@ enum PasteSelfTest {
         delegate.rememberPasteTarget(front: NSRunningApplication.current, window: nil)
         try require(delegate.targetApplication == external, "Dock activation lost the previous app")
 
+        // The button and menu are explicit paste requests, not automatic card gestures.
+        model.preferences.pasteAutomatically = false
         fixture.trusted = false
-        // ClipCard's double-click and its context menu call this same action.
-        model.onUse?(clip, false, false)
+        model.use(clip, action: .paste)
         await delegate.pasteTask?.value
         try require(model.error?.contains("辅助功能权限") == true && fixture.posts.isEmpty && fixture.activations == 0,
                     "missing accessibility permission was not reported before activation")
@@ -60,13 +61,14 @@ enum PasteSelfTest {
 
         fixture.trusted = true
         fixture.frontPID = ProcessInfo.processInfo.processIdentifier
-        model.onUse?(clip, false, false)
+        model.use(clip, action: .paste)
         await delegate.pasteTask?.value
         try require(model.error == nil && fixture.activations == 1 && fixture.posts == [external.processIdentifier],
                     "shared card action did not restore and paste to the saved app")
 
         // A pinned or favorite card reaches the same action from a single click, after its short wait.
         // The click keeps the nonactivating panel key, so the saved app still has to be restored.
+        model.preferences.pasteAutomatically = true
         fixture.posts = []
         fixture.activations = 0
         fixture.frontPID = ProcessInfo.processInfo.processIdentifier
@@ -81,36 +83,46 @@ enum PasteSelfTest {
         fixture.posts = []
         fixture.activations = 0
         fixture.activationSucceeds = false
-        // The nonactivating panel leaves the external app frontmost. No activation is needed.
-        let enter = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                    windowNumber: delegate.panel.windowNumber, context: nil, characters: "\r",
-                                    charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
-        try require(delegate.handleKey(enter), "Return was not routed")
-        await delegate.pasteTask?.value
-        try require(fixture.posts == [external.processIdentifier] && fixture.activations == 0,
-                    "Return failed when the target was already frontmost")
+        // Explicit Return and keypad Enter still paste once when automatic gestures only copy.
+        model.preferences.pasteAutomatically = false
+        for code: UInt16 in [36, 76] {
+            fixture.posts = []
+            let characters = code == 36 ? "\r" : "\u{3}"
+            for repeated in [false, true] {
+                let enter = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: code == 76 ? .numericPad : [],
+                                            timestamp: 0, windowNumber: delegate.panel.windowNumber, context: nil,
+                                            characters: characters, charactersIgnoringModifiers: characters,
+                                            isARepeat: repeated, keyCode: code)!
+                try require(delegate.handleKey(enter), "Return was not routed")
+                await delegate.pasteTask?.value
+                try require(fixture.posts == [external.processIdentifier] && fixture.activations == 0 &&
+                            model.pasteboard.string(forType: .string) == ClipboardReader.plainText(payload),
+                            "Return posted the wrong card or repeated (key: \(code), repeat: \(repeated))")
+            }
+        }
+        model.preferences.pasteAutomatically = true
 
         fixture.posts = []
         fixture.frontPID = external.processIdentifier + 1
-        await delegate.use(clip, plainText: false, copyOnly: false).value
+        await delegate.use(clip, action: .paste).value
         try require(fixture.posts.isEmpty && fixture.activations == 0 && model.error?.contains("焦点已切换") == true,
                     "paste stole focus back after the user selected a different app")
 
         fixture.frontPID = ProcessInfo.processInfo.processIdentifier
-        await delegate.use(clip, plainText: false, copyOnly: false).value
+        await delegate.use(clip, action: .paste).value
         try require(fixture.posts.isEmpty && model.error?.contains("无法恢复目标应用") == true,
                     "activation failure was silent")
 
         fixture.activationSucceeds = true
         fixture.activateImmediately = false
         fixture.sleeps = 0
-        await delegate.use(clip, plainText: false, copyOnly: false).value
+        await delegate.use(clip, action: .paste).value
         try require(fixture.posts.isEmpty && fixture.sleeps == 20 && model.error?.contains("未获得焦点") == true,
                     "activation wait was unbounded or pasted before focus arrived")
 
         fixture.sleeps = 0
         fixture.onSleep = { _ in fixture.frontPID = external.processIdentifier + 1 }
-        await delegate.use(clip, plainText: false, copyOnly: false).value
+        await delegate.use(clip, action: .paste).value
         try require(fixture.posts.isEmpty && fixture.sleeps == 1 && model.error?.contains("焦点已切换") == true,
                     "activation wait continued after focus changed to a third app")
 
@@ -118,7 +130,7 @@ enum PasteSelfTest {
         fixture.onSleep = { duration in
             if duration == .milliseconds(60) { fixture.frontPID = ProcessInfo.processInfo.processIdentifier }
         }
-        await delegate.use(clip, plainText: false, copyOnly: false).value
+        await delegate.use(clip, action: .paste).value
         try require(fixture.posts.isEmpty && model.error?.contains("焦点已切换") == true,
                     "focus change during settling still posted a paste")
 
@@ -129,33 +141,33 @@ enum PasteSelfTest {
                 model.pasteboard.setString("newer isolated copy", forType: .string)
             }
         }
-        await delegate.use(clip, plainText: false, copyOnly: false).value
+        await delegate.use(clip, action: .paste).value
         try require(fixture.posts.isEmpty && model.error?.contains("剪贴板已变化") == true &&
                     model.pasteboard.string(forType: .string) == "newer isolated copy",
                     "newer clipboard content was pasted or overwritten")
 
         fixture.onSleep = { _ in delegate.pasteTask?.cancel() }
-        await delegate.use(clip, plainText: false, copyOnly: false).value
+        await delegate.use(clip, action: .paste).value
         try require(fixture.posts.isEmpty && model.error == nil, "cancelled paste still posted input")
 
         // A newer card action cancels a pending paste; copy-only must never synthesize input.
         fixture.onSleep = { _ in
             fixture.onSleep = nil
-            model.useSelected(copyOnly: true)
+            model.useSelected(.copy)
         }
-        await delegate.use(clip, plainText: false, copyOnly: false).value
+        await delegate.use(clip, action: .paste).value
         await delegate.pasteTask?.value
         try require(fixture.posts.isEmpty && model.pasteboard.string(forType: .string) == ClipboardReader.plainText(payload),
                     "a newer copy did not cancel the pending paste")
 
         model.preferences.pasteAutomatically = false
-        await delegate.use(clip, plainText: true, copyOnly: false).value
+        await delegate.use(clip, action: .automatic, plainText: true).value
         try require(fixture.posts.isEmpty && model.error == nil && model.pasteboard.data(forType: .rtf) == nil,
                     "automatic-paste preference or plain-text mode was ignored")
         model.preferences.pasteAutomatically = true
 
         fixture.sendSucceeds = false
-        await delegate.use(clip, plainText: false, copyOnly: false).value
+        await delegate.use(clip, action: .paste).value
         try require(fixture.posts.isEmpty && model.error?.contains("无法发送粘贴操作") == true,
                     "event creation failure was silent")
 
@@ -168,11 +180,11 @@ enum PasteSelfTest {
         try require(delegate.targetWindow === window && delegate.targetApplication == nil,
                     "reopening the shelf lost its internal target")
         fixture.trusted = false
-        await delegate.use(clip, plainText: false, copyOnly: false).value
+        await delegate.use(clip, action: .paste).value
         try require(fixture.windowPastes == 1 && fixture.posts.isEmpty && model.error == nil,
                     "internal target incorrectly depended on accessibility permission")
         window.simulatedVisibility = false
-        await delegate.use(clip, plainText: false, copyOnly: false).value
+        await delegate.use(clip, action: .paste).value
         try require(fixture.windowPastes == 1 && model.error?.contains("原窗口已关闭") == true,
                     "closed internal target received a paste")
         delegate.rememberPasteTarget(front: external, window: delegate.panel)
@@ -264,25 +276,25 @@ enum PasteSelfTest {
         let id = try await model.store.capture(draft)
         guard let clip = try await model.store.clips().first(where: { $0.id == id }) else { throw SelfTest.Failure("rich-text fixture missing") }
         model.preferences.alwaysPastePlainText = false
-        await delegate.use(clip, plainText: false, copyOnly: true).value
+        await delegate.use(clip, action: .copy).value
         try require(model.pasteboard.data(forType: .rtf) == rtf, "normal copy lost original formatting")
         model.preferences.alwaysPastePlainText = true
-        model.onUse?(clip, false, true)
+        model.use(clip, action: .copy)
         await delegate.pasteTask?.value
         try require(model.pasteboard.string(forType: .string) == text && model.pasteboard.data(forType: .rtf) == nil,
                     "shared copy action ignored the always-plain-text preference")
         let stored = try await model.store.payload(for: id)
         try require(stored?.fingerprint == payload.fingerprint, "plain-text preference modified stored original data")
         if let image = model.clips.first(where: { $0.kind == .image }), let original = try await model.store.payload(for: image.id) {
-            await delegate.use(image, plainText: false, copyOnly: true).value
+            await delegate.use(image, action: .copy).value
             for (type, data) in original.entries[0].representations {
                 try require(model.pasteboard.data(forType: .init(type)) == data, "plain-text preference damaged image data")
             }
         }
         model.preferences.alwaysPastePlainText = false
-        await delegate.use(clip, plainText: true, copyOnly: true).value
+        await delegate.use(clip, action: .copy, plainText: true).value
         try require(model.pasteboard.data(forType: .rtf) == nil, "explicit plain-text action stopped working")
-        await delegate.use(clip, plainText: false, copyOnly: true).value
+        await delegate.use(clip, action: .copy).value
         try require(model.pasteboard.data(forType: .rtf) == rtf, "disabling plain-text mode failed to restore formatting")
         try await model.store.delete(id)
         await model.reload()

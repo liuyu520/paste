@@ -114,7 +114,7 @@ enum ExportAndFloatSelfTest {
             try await Task.sleep(for: .milliseconds(350))
             try SelfTest.render(window.contentView!, to: directory.appendingPathComponent("\(name).png"))
         }
-        model.onUse?(clip, false, true)
+        model.use(clip, action: .copy)
         await delegate.pasteTask?.value
         guard model.pasteboard.string(forType: .string) == text, delegate.floatingPreviews[id] != nil else {
             throw SelfTest.Failure("floating copy changed original text or closed the preview")
@@ -168,7 +168,7 @@ enum ExportAndFloatSelfTest {
         await model.editContent(edited).value
         guard model.editor?.initialText == editedText else { throw SelfTest.Failure("edit loaded the truncated search index") }
         model.editor = nil
-        model.onUse?(edited, false, true)
+        model.use(edited, action: .copy)
         await delegate.pasteTask?.value
         guard model.pasteboard.string(forType: .string) == editedText else { throw SelfTest.Failure("copy lost the edited body") }
         model.query = ""

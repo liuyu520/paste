@@ -108,7 +108,7 @@ enum SelfTest {
                                           "historyPinActions": "multiple pins, expansion through refresh, collapse on reopen from history and images, selection, shortcuts, new capture and unpin passed",
                                           "historyReordering": "real item-provider drop path, before/after indicator, cancel/invalid payload, selection/scroll after moving an already selected card, command-1, filters and existing board representation passed; no system drag events",
                                           "historyReorderingRendering": ["history-reordered.png"],
-                                          "pasteActions": "isolated target capture, card/Return routing, permissions, activation, focus/clipboard guards, cancellation and internal targets passed; no system input",
+                                          "pasteActions": "in-process paste button clicks on pinned and ordinary cards; explicit paste, Return and keypad Enter with automatic paste off, repeat suppression, isolated target capture, permissions, activation, focus/clipboard guards, cancellation and internal targets passed; no system input",
                                           "windowPresentation": "isolated delayed activation, minimized windows and shared editor/browser/settings presentation passed; no foreground application changes",
                                           "screenshotActions": "no delay with a hidden shelf, menu dismissal, concurrent synthetic displays in primary order, frozen backdrop, isolated capture-to-editor, native drawing events, six tools, move/delete, crop, undo/redo, full-resolution PNG, copy/history, repeated edits, privacy and cancellation passed; no screen capture or permission requests",
                                           "settingsOptions": "persistent plain-text copy/paste and original formatting; cloud folder bookmark, shared capture/outbox, history copy, pause and stop passed; no real iCloud access",
@@ -190,8 +190,8 @@ enum SelfTest {
         var used: [String] = []
         let sharedAction = model.onUse
         defer { model.onUse = sharedAction; model.cancelSingleClickUse() }
-        model.onUse = { clip, plain, copyOnly in
-            guard !plain, !copyOnly else { return }
+        model.onUse = { clip, action, plain in
+            guard !plain, action == .automatic else { return }
             used.append(clip.id)
         }
         let wait = AppModel.singleClickDelay + .milliseconds(200)
@@ -256,7 +256,9 @@ enum SelfTest {
             model.onUse = sharedAction
             model.cancelSingleClickUse()
         }
-        model.onUse = { clip, plain, copyOnly in if !plain, !copyOnly { used.append(clip.id) } }
+        model.onUse = { clip, action, plain in
+            used.append(!plain && action == .automatic ? clip.id : "unexpected card action")
+        }
         try await Task.sleep(for: .milliseconds(600))
 
         // The tree exposes the scroll areas but not their content or the SwiftUI buttons, so the
@@ -348,6 +350,22 @@ enum SelfTest {
         try await Task.sleep(for: wait)
         guard model.selectedID == ordinary.id, used.isEmpty, window.isVisible else {
             throw Failure("ordinary card: a single click must only select (selected \(model.selectedID ?? "nothing"), used \(used))")
+        }
+
+        // Click the real overlay, not the selected card. It must not start the card body's delayed action.
+        model.onUse = { clip, action, plain in
+            used.append(!plain && action == .paste ? clip.id : "unexpected card action")
+        }
+        for (index, clip) in [(pinnedIndex, pinned), (ordinaryIndex, ordinary)] {
+            used = []
+            if clip.id == ordinary.id { model.useOnSingleClick(pinned) }
+            let paste = pasteCenter(at: index, in: cards)
+            click(paste, in: window, count: 1)
+            guard used == [clip.id], model.selectedID == clip.id else {
+                throw Failure("paste button at \(paste) did not immediately use the clicked card: \(used)")
+            }
+            try await Task.sleep(for: wait)
+            guard used == [clip.id] else { throw Failure("paste button also triggered a delayed use: \(used)") }
         }
     }
 
@@ -470,21 +488,27 @@ enum SelfTest {
         }
         var copies: [String] = []
         var confirmed: AppModel.Confirmation?
-        model.onUse = { clip, _, onlyCopy in copies.append(onlyCopy ? clip.id : "paste") }
+        model.onUse = { clip, action, _ in copies.append(action == .copy ? clip.id : "paste") }
         model.onConfirm = { request, finish in confirmed = request; finish(false) }
-        let firstX = cards.minX + ShelfCardLayout.centerX(at: 0)
-        let headerY = cards.maxY - 12 - 18
-        let copy = NSPoint(x: firstX - 19, y: headerY)
+        let paste = pasteCenter(at: 0, in: cards)
+        let trashX = paste.x - ClipCard.pasteWidth / 2 - ClipCard.actionGap - ClipCard.quickActionWidth / 2
+        let copy = NSPoint(x: trashX - 4 * ClipCard.quickActionWidth, y: paste.y)
         place(copy, under: NSEvent.mouseLocation)
         try await Task.sleep(for: .milliseconds(180))
         try render(content, to: directory.appendingPathComponent("shelf-hover-actions.png"))
         click(copy, in: window, count: 1)
-        click(NSPoint(x: firstX + 93, y: headerY), in: window, count: 1)
+        click(NSPoint(x: trashX, y: paste.y), in: window, count: 1)
         moveOffScreen()
         try await Task.sleep(for: AppModel.singleClickDelay + .milliseconds(150))
         guard copies == [first.id], confirmed == .deleteClip(first), model.selectedID == first.id else {
             throw Failure("pinned quick actions clicked through or missed: \(copies), confirmation=\(confirmed != nil)")
         }
+    }
+
+    private static func pasteCenter(at index: Int, in cards: NSRect) -> NSPoint {
+        let right = cards.minX + ShelfCardLayout.centerX(at: index) + ClipCard.width / 2
+        return NSPoint(x: right - ClipCard.actionInset - ClipCard.pasteWidth / 2,
+                       y: cards.maxY - 12 - ClipCard.headerHeight / 2)
     }
 
     /// A borderless window hosting the shelf: it can neither become key nor be seen (1 % alpha)
@@ -634,7 +658,9 @@ enum SelfTest {
         let previous = model.onUse
         defer { model.onUse = previous }
         var used: [String] = []
-        model.onUse = { clip, plain, _ in used.append(clip.id + (plain ? "-plain" : "")) }
+        model.onUse = { clip, action, plain in
+            used.append(action == .paste ? clip.id + (plain ? "-plain" : "") : "unexpected use")
+        }
         model.selectedID = model.clips.first?.id
         model.query = "safari"
         guard key(36, .shift), used.isEmpty else { throw Failure("Return used an obsolete result") }
@@ -1279,7 +1305,7 @@ enum SelfTest {
               !model.canReturnFromHover else { throw Failure("near-center hover nudged the card") }
         var used: String?
         model.onUse = { clip, _, _ in used = clip.id }
-        model.useSelected()
+        model.useSelected(.paste)
         let right = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                      windowNumber: delegate.panel.windowNumber, context: nil,
                                      characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 124)!
