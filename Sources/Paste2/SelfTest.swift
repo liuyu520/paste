@@ -84,7 +84,7 @@ enum SelfTest {
             var hoverTracking = "not run; set PASTE2_HOVER_TRACKING=1 to drive it with the window server and the real cursor"
             if ProcessInfo.processInfo.environment["PASTE2_HOVER_TRACKING"] != nil {
                 try await verifyHoverTracking(delegate: delegate, directory: directory)
-                hoverTracking = "the window server's own enter events under a resting cursor switched from favorites to history and returned the selection to the first card, then centered a history card once without changing selection. In-process clicks returned to the previous offset, copied a pinned card without pasting and opened its delete confirmation"
+                hoverTracking = "the window server's own enter events under a resting cursor switched from favorites to history and returned the selection to the first card, then centered a history card once without changing selection. In-process clicks returned to the previous offset and distinguished copy, delete confirmation and explicit paste on a hovered pinned card"
             }
             delegate.model.collection = "favorites"
             await delegate.model.reload()
@@ -486,22 +486,27 @@ enum SelfTest {
             model.cancelSingleClickUse()
             model.resetCardHover(clearTrail: true)
         }
-        var copies: [String] = []
+        var uses: [(id: String, action: ClipUse)] = []
         var confirmed: AppModel.Confirmation?
-        model.onUse = { clip, action, _ in copies.append(action == .copy ? clip.id : "paste") }
+        model.onUse = { clip, action, _ in uses.append((clip.id, action)) }
         model.onConfirm = { request, finish in confirmed = request; finish(false) }
         let paste = pasteCenter(at: 0, in: cards)
         let trashX = paste.x - ClipCard.pasteWidth / 2 - ClipCard.actionGap - ClipCard.quickActionWidth / 2
         let copy = NSPoint(x: trashX - 4 * ClipCard.quickActionWidth, y: paste.y)
-        place(copy, under: NSEvent.mouseLocation)
+        place(paste, under: NSEvent.mouseLocation)
         try await Task.sleep(for: .milliseconds(180))
+        guard model.hoverFeedback.dwell == nil else { throw Failure("targeting paste started card centering") }
         try render(content, to: directory.appendingPathComponent("shelf-hover-actions.png"))
         click(copy, in: window, count: 1)
         click(NSPoint(x: trashX, y: paste.y), in: window, count: 1)
+        guard uses.map(\.action) == [.copy], confirmed == .deleteClip(first) else {
+            throw Failure("hover controls overlapped paste: \(uses), confirmation=\(confirmed != nil)")
+        }
+        click(paste, in: window, count: 1)
         moveOffScreen()
         try await Task.sleep(for: AppModel.singleClickDelay + .milliseconds(150))
-        guard copies == [first.id], confirmed == .deleteClip(first), model.selectedID == first.id else {
-            throw Failure("pinned quick actions clicked through or missed: \(copies), confirmation=\(confirmed != nil)")
+        guard uses.map(\.action) == [.copy, .paste], uses.allSatisfy({ $0.id == first.id }), model.selectedID == first.id else {
+            throw Failure("pinned quick actions clicked through or missed: \(uses)")
         }
     }
 

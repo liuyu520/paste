@@ -310,18 +310,18 @@ struct ClipCard: View {
     private var cardContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 5) {
-                Image(systemName: clip.kind.symbol).font(.system(size: 12, weight: .semibold))
-                Text(clip.kind.label).font(.system(size: 11, weight: .semibold))
-                Spacer(minLength: 0)
-                if model.collection == AppModel.temporaryCollection && clip.kind != .image && clip.kind != .file {
-                    let position = model.mergeSelection.firstIndex(of: clip.id)
-                    Button { model.toggleMergeSelection(clip.id) } label: {
-                        if let position { Text("\(position + 1)").monospacedDigit() }
-                        else { Image(systemName: "circle") }
-                    }.buttonStyle(.plain).accessibilityLabel(position == nil ? "选入合并复制" : "从合并复制中移除")
-                    .help("按点击顺序合并复制")
-                }
+                Image(systemName: clip.kind.symbol).font(.system(size: 12, weight: .semibold)).frame(width: 17)
+                Text(clip.kind.label).font(.system(size: 11, weight: .semibold)).fixedSize()
                 if !showsActions {
+                    Spacer(minLength: 0)
+                    if model.collection == AppModel.temporaryCollection && clip.kind != .image && clip.kind != .file {
+                        let position = model.mergeSelection.firstIndex(of: clip.id)
+                        Button { model.toggleMergeSelection(clip.id) } label: {
+                            if let position { Text("\(position + 1)").monospacedDigit() }
+                            else { Image(systemName: "circle") }
+                        }.buttonStyle(.plain).accessibilityLabel(position == nil ? "选入合并复制" : "从合并复制中移除")
+                        .help("按点击顺序合并复制")
+                    }
                     if clip.isHistoryPinned {
                         Label("置顶", systemImage: "pin.fill").font(.system(size: 10)).help("已在历史中置顶")
                     }
@@ -331,7 +331,7 @@ struct ClipCard: View {
             }
             .foregroundStyle(tint).lineLimit(1)
             .padding(.leading, 11).padding(.trailing, headerActionsWidth + (showsActions ? 0 : 6))
-            .frame(height: Self.headerHeight)
+            .frame(width: Self.width, height: Self.headerHeight, alignment: .leading)
             .background(tint.opacity(0.09))
 
             preview.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
