@@ -3,6 +3,11 @@ import Combine
 import Observation
 import Paste2Core
 
+/// Only implicit gestures (card body and ⌘1…9) follow the automatic-paste preference.
+enum ClipUse {
+    case automatic, copy, paste
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     let store: HistoryStore
@@ -66,7 +71,7 @@ final class AppModel: ObservableObject {
         }
         return true
     }
-    var onUse: ((Clip, Bool, Bool) -> Void)?
+    var onUse: ((_ clip: Clip, _ action: ClipUse, _ plainText: Bool) -> Void)?
     /// 加入收藏时同步复制到剪贴板：与「复制」共用写入路径，写入成功后显示 copiedToast，且不关闭面板。
     var onCopyForFavorite: ((_ clip: Clip, _ copiedToast: String) -> Void)?
     var onClose: (() -> Void)?
@@ -85,7 +90,7 @@ final class AppModel: ObservableObject {
     private var reloadTask: Task<Void, Never>?
     private var matchingPinIDs: Set<String>?
     private var displayedFilter: HistoryFilter?
-    private var pendingUse: (plainText: Bool, copyOnly: Bool)?
+    private var pendingUse: (action: ClipUse, plainText: Bool)?
     private struct ShelfLocation {
         let collection: String
         let kind: ClipKind?
@@ -511,9 +516,9 @@ final class AppModel: ObservableObject {
             pendingScrollX = nil
             alignSelectionWithShelf()
             refreshToken += 1
-            if let action = pendingUse {
-                pendingUse = nil
-                useSelected(plainText: action.plainText, copyOnly: action.copyOnly)
+            if let pendingUse {
+                self.pendingUse = nil
+                useSelected(pendingUse.action, plainText: pendingUse.plainText)
             }
             return visible
         } catch {
@@ -676,14 +681,20 @@ final class AppModel: ObservableObject {
         scrollToSelectionToken += 1
     }
 
-    func useSelected(plainText: Bool = false, copyOnly: Bool = false) {
+    func useSelected(_ action: ClipUse, plainText: Bool = false) {
         if displayedFilter != historyFilter {
-            pendingUse = (plainText, copyOnly)
+            pendingUse = (action, plainText)
             if reloadTask != nil { enqueueReload(immediate: true) }
             return
         }
         guard let clip = selected else { return }
-        onUse?(clip, plainText, copyOnly)
+        use(clip, action: action, plainText: plainText)
+    }
+
+    func use(_ clip: Clip, action: ClipUse, plainText: Bool = false) {
+        // A pending search or a delayed single click must not replace this action, even if paste fails.
+        cancelPendingUse()
+        onUse?(clip, action, plainText)
     }
 
     func cancelPendingUse() {
@@ -966,13 +977,13 @@ final class AppModel: ObservableObject {
         if let pending = singleClickUse {
             singleClickUse = nil
             pending.task.cancel()
-            if pending.id == clip.id { onUse?(clip, false, false); return }
+            if pending.id == clip.id { use(clip, action: .automatic); return }
         }
         let task = Task {
             try? await Task.sleep(for: Self.singleClickDelay)
             guard !Task.isCancelled else { return }
             singleClickUse = nil
-            onUse?(clip, false, false)
+            use(clip, action: .automatic)
         }
         singleClickUse = (clip.id, task)
     }

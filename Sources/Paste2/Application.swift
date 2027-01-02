@@ -276,9 +276,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func wireActions() {
         model.onClose = { [weak self] in self?.hideShelf() }
         model.onSettings = { [weak self] in self?.showSettings() }
-        model.onUse = { [weak self] clip, plain, copyOnly in self?.use(clip, plainText: plain, copyOnly: copyOnly) }
+        model.onUse = { [weak self] clip, action, plain in self?.use(clip, action: action, plainText: plain) }
         model.onCopyForFavorite = { [weak self] clip, toast in
-            self?.use(clip, plainText: false, copyOnly: true, copiedToast: toast)
+            self?.use(clip, action: .copy, copiedToast: toast)
         }
         model.onOpenBrowser = { [weak self] address in self?.showBrowser(address: address) }
         model.onScreenshot = { [weak self] in self?.takeScreenshot() }
@@ -575,8 +575,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// copiedToast 非空表示收藏同步复制：只写入剪贴板，保留面板，成功提示由收藏动作给出。
     @discardableResult
-    func use(_ clip: Clip, plainText: Bool, copyOnly: Bool, copiedToast: String? = nil) -> Task<Void, Never> {
+    func use(_ clip: Clip, action: ClipUse, plainText: Bool = false, copiedToast: String? = nil) -> Task<Void, Never> {
         pasteTask?.cancel()
+        let wantsPaste = action == .paste || (action == .automatic && model.preferences.pasteAutomatically)
         let plainText = plainText || model.preferences.alwaysPastePlainText
         let target = targetApplication
         let targetWindow = targetWindow
@@ -594,7 +595,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 model.error = nil
                 model.didCopyHistory(payload, sourceBundleID: clip.sourceBundleID, sourceName: clip.sourceName, plainText: plainText)
                 if model.preferences.soundEnabled { NSSound(named: "Pop")?.play() }
-                let wantsPaste = !copyOnly && model.preferences.pasteAutomatically
                 guard wantsPaste else {
                     if let copiedToast { model.notify(copiedToast); return }
                     hideShelf()
@@ -737,15 +737,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if key == "," { showSettings(); return true }
             if key == "n" { model.editor = flags.contains(.shift) ? .board(nil) : .note; return true }
             if key == "d", let clip = model.selected { model.togglePin(clip); return true }
-            if key == "c", (textView?.selectedRange().length ?? 0) == 0 { model.useSelected(copyOnly: true); return true }
+            if key == "c", (textView?.selectedRange().length ?? 0) == 0 { model.useSelected(.copy); return true }
             if let n = Int(key), (1...9).contains(n), model.visibleClips.count >= n {
-                model.onUse?(model.visibleClips[n - 1], flags.contains(.shift), false); return true
+                model.use(model.visibleClips[n - 1], action: .automatic, plainText: flags.contains(.shift)); return true
             }
         }
         switch event.keyCode {
         case 53: hideShelf(); return true
         case 36, 76:
-            if !event.isARepeat { model.useSelected(plainText: flags.contains(.shift)) }
+            if !event.isARepeat { model.useSelected(.paste, plainText: flags.contains(.shift)) }
             return true
         case 123, 124:
             if textView != nil && !model.query.isEmpty { return false }

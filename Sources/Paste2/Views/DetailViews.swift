@@ -217,7 +217,7 @@ struct PreviewView: View {
                         .accessibilityIdentifier("open-in-nimble-commander")
                 }
                 Button("完成") { close() }.keyboardShortcut(.cancelAction)
-                Button("复制") { model.onUse?(clip, false, true); if !isFloating { close() } }.buttonStyle(.borderedProminent)
+                Button("复制") { model.use(clip, action: .copy); if !isFloating { close() } }.buttonStyle(.borderedProminent)
             }
         }.padding(26).frame(width: isFloating ? nil : 620)
         .task(id: clip.fingerprint) {

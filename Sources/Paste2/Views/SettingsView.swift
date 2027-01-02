@@ -86,7 +86,9 @@ struct SettingsView: View {
             ICloudSyncSettingsView(preferences: preferences, sync: model.iCloudSync)
         }
         Section {
-            Toggle("回车或双击后，直接粘贴到之前的应用", isOn: $preferences.pasteAutomatically)
+            Toggle("双击卡片、单击置顶或收藏、按 ⌘数字时自动粘贴", isOn: $preferences.pasteAutomatically)
+            Text("「黏贴」按钮和回车始终直接粘贴。只复制请按 ⌘C。")
+                .font(.system(size: 10)).foregroundStyle(.secondary)
             Toggle("始终以纯文本粘贴", isOn: $preferences.alwaysPastePlainText)
                 .accessibilityIdentifier("always-paste-plain-text")
             Text("使用或复制历史内容时移除文字格式；图片和文件保持原样，历史中的原始格式仍会保留。")

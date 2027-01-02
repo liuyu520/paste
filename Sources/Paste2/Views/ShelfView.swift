@@ -296,7 +296,7 @@ struct ShelfView: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("搜索内容、应用…", text: $model.query).textFieldStyle(.plain)
                     .font(.system(size: 12)).focused($searching)
-                    .onSubmit { model.useSelected() }
+                    .onSubmit { model.useSelected(.paste) }
                 if model.canRestoreSearch {
                     Button(action: model.restoreSearch) { KeyCap(text: "⌘ ↑") }
                         .buttonStyle(.plain).help("恢复上次搜索和选择（⌘↑）")
@@ -445,7 +445,7 @@ struct ShelfView: View {
                 .font(.system(size: 10)).foregroundStyle(.tertiary)
             Spacer()
             shortcutHint(model.query.isEmpty ? "← →" : "↑ ↓", "选择")
-            shortcutHint("↵", "使用")
+            shortcutHint("↵", "黏贴")
             shortcutHint("⇧ ↵", "纯文本")
             if model.query.isEmpty { shortcutHint("space", "预览") }
             shortcutHint("esc", "收起")

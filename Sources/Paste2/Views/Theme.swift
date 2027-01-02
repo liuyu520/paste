@@ -59,10 +59,11 @@ struct KeyCap: View {
 struct IconButton: View {
     let symbol: String
     let help: String
+    var width: CGFloat = 28
     var action: () -> Void
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 14, weight: .medium)).frame(width: 28, height: 28)
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium)).frame(width: width, height: 28)
         }.buttonStyle(.plain).foregroundStyle(.secondary).help(help).accessibilityLabel(help)
     }
 }

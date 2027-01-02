@@ -102,7 +102,7 @@ private struct CardTapGesture: ViewModifier {
             content.onTapGesture(count: 2) {
                 guard model.takeHistoryDragClick() else { return }
                 model.selectedID = clip.id
-                model.onUse?(clip, false, false)
+                model.use(clip, action: .automatic)
             }
             .onTapGesture {
                 guard model.takeHistoryDragClick() else { return }
@@ -124,6 +124,11 @@ struct ClipCard: View {
     @State private var hovered = false
     @State private var dropAfter: Bool?
     static let width: CGFloat = 230
+    static let headerHeight: CGFloat = 36
+    static let actionInset: CGFloat = 8
+    static let pasteWidth: CGFloat = 40
+    static let actionGap: CGFloat = 4
+    static let quickActionWidth: CGFloat = 24
     private var selected: Bool { model.selectedID == clip.id }
     private var tint: Color { Palette.tint(clip.kind) }
     private var borderColor: Color {
@@ -159,14 +164,12 @@ struct ClipCard: View {
     private var interactiveCard: some View {
         draggableCard
             // Sibling controls stay outside the card's click-to-paste and drag gestures.
-            .overlay(alignment: .topTrailing) {
-                if showsActions { quickActions }
-            }
+            .overlay(alignment: .topTrailing) { headerActions }
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let point):
                     if !hovered { hovered = true }
-                    if showsActions && point.y < 36 && point.x > Self.width - (clip.canEditContent ? 148 : 120) {
+                    if point.y < Self.headerHeight && point.x >= Self.width - headerActionsWidth {
                         model.leaveHistoryCard(clip.id)
                     } else {
                         model.hoverHistoryCard(clip.id, at: NSEvent.mouseLocation)
@@ -204,7 +207,8 @@ struct ClipCard: View {
             .accessibilityLabel("\(clip.kind.label)，\(clip.title)，来自\(clip.sourceName)")
             .accessibilityValue(clip.isHistoryPinned ? "已在历史中置顶" : "")
             .accessibilityAddTraits(selected ? [.isSelected] : [])
-            .accessibilityAction(named: "复制") { model.onUse?(clip, false, true) }
+            .accessibilityAction(named: "黏贴", paste)
+            .accessibilityAction(named: "复制") { model.use(clip, action: .copy) }
             .accessibilityAction(named: "预览") { model.preview = clip }
             .accessibilityActions { editButton }
             .accessibilityAction(named: "悬浮显示") { model.requestFloatPreview(clip) }
@@ -217,21 +221,49 @@ struct ClipCard: View {
         hovered && model.collection == AppModel.historyCollection && model.aroundID == nil
     }
 
+    private var headerActionsWidth: CGFloat {
+        let tools = showsActions ? Self.quickActionWidth * (clip.canEditContent ? 5 : 4) + Self.actionGap : 0
+        return tools + Self.pasteWidth + Self.actionInset
+    }
+
+    private func paste() {
+        model.selectedID = clip.id
+        model.use(clip, action: .paste)
+    }
+
+    private var headerActions: some View {
+        HStack(spacing: Self.actionGap) {
+            if showsActions { quickActions }
+            Button(action: paste) {
+                Text("黏贴").font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(colorScheme == .dark ? Color(red: 1, green: 0.54, blue: 0.51)
+                                                         : Color(red: 0.77, green: 0.12, blue: 0.11))
+                    .frame(width: Self.pasteWidth, height: 26)
+                    .background(.red.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("黏贴到打开面板前的应用（回车）")
+            .accessibilityIdentifier("paste-clip-\(clip.id)")
+        }
+        .padding(.trailing, Self.actionInset).frame(height: Self.headerHeight)
+    }
+
     private var quickActions: some View {
         HStack(spacing: 0) {
-            IconButton(symbol: "doc.on.doc", help: "复制") { model.onUse?(clip, false, true) }
-            IconButton(symbol: clip.isHistoryPinned ? "pin.fill" : "pin", help: historyPinTitle) {
+            IconButton(symbol: "doc.on.doc", help: "复制", width: Self.quickActionWidth) { model.use(clip, action: .copy) }
+            IconButton(symbol: clip.isHistoryPinned ? "pin.fill" : "pin", help: historyPinTitle, width: Self.quickActionWidth) {
                 model.toggleHistoryPin(clip)
             }
-            IconButton(symbol: clip.isPinned ? "star.fill" : "star", help: clip.isPinned ? "取消收藏" : "收藏并复制") {
+            IconButton(symbol: clip.isPinned ? "star.fill" : "star", help: clip.isPinned ? "取消收藏" : "收藏并复制",
+                       width: Self.quickActionWidth) {
                 model.togglePin(clip)
             }
             if clip.canEditContent {
-                IconButton(symbol: "pencil", help: "编辑") { model.editContent(clip) }
+                IconButton(symbol: "pencil", help: "编辑", width: Self.quickActionWidth) { model.editContent(clip) }
             }
-            IconButton(symbol: "trash", help: "删除…") { model.requestDelete(clip) }
+            IconButton(symbol: "trash", help: "删除…", width: Self.quickActionWidth) { model.requestDelete(clip) }
         }
-        .padding(.trailing, 8).frame(height: 36)
     }
 
     @ViewBuilder private var hoverBorder: some View {
@@ -277,10 +309,10 @@ struct ClipCard: View {
 
     private var cardContent: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 7) {
+            HStack(spacing: 5) {
                 Image(systemName: clip.kind.symbol).font(.system(size: 12, weight: .semibold))
                 Text(clip.kind.label).font(.system(size: 11, weight: .semibold))
-                Spacer()
+                Spacer(minLength: 0)
                 if model.collection == AppModel.temporaryCollection && clip.kind != .image && clip.kind != .file {
                     let position = model.mergeSelection.firstIndex(of: clip.id)
                     Button { model.toggleMergeSelection(clip.id) } label: {
@@ -297,7 +329,9 @@ struct ClipCard: View {
                     if index < 9 { Text("⌘\(index + 1)").font(.system(size: 10, weight: .medium, design: .rounded)).opacity(0.6) }
                 }
             }
-            .foregroundStyle(tint).padding(.horizontal, 15).frame(height: 36)
+            .foregroundStyle(tint).lineLimit(1)
+            .padding(.leading, 11).padding(.trailing, headerActionsWidth + (showsActions ? 0 : 6))
+            .frame(height: Self.headerHeight)
             .background(tint.opacity(0.09))
 
             preview.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -426,9 +460,9 @@ struct ClipCard: View {
     }
 
     @ViewBuilder private var contextMenu: some View {
-        Button("复制") { model.onUse?(clip, false, true) }
-        Button("复制为纯文本") { model.onUse?(clip, true, true) }
-        Button("粘贴到之前的应用") { model.onUse?(clip, false, false) }
+        Button("复制") { model.use(clip, action: .copy) }
+        Button("复制为纯文本") { model.use(clip, action: .copy, plainText: true) }
+        Button("粘贴到之前的应用", action: paste)
         if clip.webURL != nil {
             Button { model.openInBrowser(clip) } label: { Label("在内置浏览器打开", systemImage: "globe") }
         }
